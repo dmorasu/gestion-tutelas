@@ -15,6 +15,14 @@ export async function registrarCorreo(correoId: number, datos: Record<string, un
   return r
 }
 
+// Una asignación nueva que quedó como seguimiento vuelve a la bandeja para registrarla como otra etapa
+export async function volverAPorRegistrar(correoId: number) {
+  const r = await enviar(`/correos/${correoId}/por-registrar`, "POST")
+  revalidatePath("/correos")
+  revalidatePath(`/correos/${correoId}`)
+  return r
+}
+
 export async function descartarCorreo(correoId: number, motivo: string) {
   const r = await enviar(`/correos/${correoId}/descartar`, "POST", { motivo })
   revalidatePath("/correos")

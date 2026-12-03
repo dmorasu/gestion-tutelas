@@ -1,41 +1,34 @@
 "use client"
 
 import { useState } from "react"
-import { X } from "lucide-react"
 
 export type ItemFicha = { id: number, nombre: string, activo?: boolean, grupo?: string | null }
-export type DatosFicha = { resumenHechos: string | null, derechosIds: number[], peticionIds: number[], loQueSePide: string | null }
+export type DatosFicha = { resumenHechos: string | null, derechosIds: number[], tipoRespuestaId: number | null, loQueSePide: string | null }
 
 // =====================================
-// FICHA TÉCNICA AL ENVIAR A REVISIÓN (reunión del 23-nov)
-// El auxiliar completa aquí lo que va en la ficha: resumen de los hechos, derechos involucrados y la
-// petición al despacho (lista de la etapa, configurable en Catálogos). Al enviar, la ficha se genera
-// con estos datos y queda en el paquete que ve el revisor
+// FICHA TÉCNICA AL ENVIAR A REVISIÓN (reunión del 23-nov y ajustes del 2026-12-03)
+// El auxiliar completa aquí lo que va en la ficha: los derechos involucrados y, frente a los hechos,
+// el tipo de contestación (un solo campo: antes "petición al despacho" y "tipo de respuesta" eran lo
+// mismo). La lista viene filtrada por la etapa desde Catálogos; la precisión es opcional
 // =====================================
-export default function FichaRevision({ inicial, derechos, peticiones, pendiente, enviar, cancelar }: {
-  inicial: DatosFicha, derechos: ItemFicha[], peticiones: ItemFicha[], pendiente: boolean,
+export default function FichaRevision({ inicial, derechos, tiposRespuesta, pendiente, enviar, cancelar }: {
+  inicial: DatosFicha, derechos: ItemFicha[], tiposRespuesta: ItemFicha[], pendiente: boolean,
   enviar: (ficha: DatosFicha) => void, cancelar: () => void
 }) {
   const [derechosIds, setDerechos] = useState(inicial.derechosIds)
-  const [peticionIds, setPeticiones] = useState(inicial.peticionIds)
   const alternar = (id: number) => setDerechos(m => (m.includes(id) ? m.filter(x => x !== id) : [...m, id]))
-  const disponibles = peticiones.filter(p => (p.activo !== false || peticionIds.includes(p.id)) && !peticionIds.includes(p.id))
-  const nombre = (id: number) => peticiones.find(p => p.id === id)?.nombre ?? "Petición"
 
   return (
     <form
       action={d => enviar({
         resumenHechos: String(d.get("resumenHechos") ?? "").trim() || null,
-        derechosIds, peticionIds,
+        derechosIds,
+        tipoRespuestaId: Number(d.get("tipoRespuestaId")) || null,
         loQueSePide: String(d.get("loQueSePide") ?? "").trim() || null
       })}
       className="space-y-3 rounded-lg border border-slate-200 p-3"
     >
       <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Ficha técnica</p>
-      <div>
-        <label className="etiqueta" htmlFor="ficha-hechos">Resumen de los hechos</label>
-        <textarea id="ficha-hechos" name="resumenHechos" required rows={4} maxLength={4000} defaultValue={inicial.resumenHechos ?? ""} className="campo" />
-      </div>
       <div>
         <p className="etiqueta">Derechos involucrados</p>
         <div className="flex flex-wrap gap-1.5">
@@ -44,25 +37,19 @@ export default function FichaRevision({ inicial, derechos, peticiones, pendiente
           ))}
         </div>
       </div>
-      <div>
-        <label className="etiqueta" htmlFor="ficha-peticion">Petición al despacho</label>
-        {peticionIds.length > 0 && (
-          <ul className="mb-2 space-y-1">
-            {peticionIds.map(id => (
-              <li key={id} className="flex items-center justify-between gap-2 rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-sm text-slate-700">
-                {nombre(id)}
-                <button type="button" className="boton-icono" aria-label={`Quitar ${nombre(id)}`} onClick={() => setPeticiones(m => m.filter(x => x !== id))}><X size={14} /></button>
-              </li>
-            ))}
-          </ul>
-        )}
-        {disponibles.length > 0 && (
-          <select id="ficha-peticion" value="" className="campo" onChange={e => { const id = Number(e.target.value); if (id) setPeticiones(m => [...m, id]) }}>
-            <option value="">{peticionIds.length ? "Agregar otra petición…" : "Escoja la petición…"}</option>
-            {disponibles.map(p => <option key={p.id} value={p.id}>{p.nombre}</option>)}
+      <div className="grid gap-3 md:grid-cols-2">
+        <div>
+          <label className="etiqueta" htmlFor="ficha-hechos">Resumen de los hechos</label>
+          <textarea id="ficha-hechos" name="resumenHechos" required rows={6} maxLength={4000} defaultValue={inicial.resumenHechos ?? ""} className="campo" />
+        </div>
+        <div>
+          <label className="etiqueta" htmlFor="ficha-tipo">Tipo de contestación</label>
+          <select id="ficha-tipo" name="tipoRespuestaId" defaultValue={inicial.tipoRespuestaId ?? ""} className="campo">
+            <option value="">Escoja el tipo…</option>
+            {tiposRespuesta.filter(t => t.activo !== false || t.id === inicial.tipoRespuestaId).map(t => <option key={t.id} value={t.id}>{t.nombre}</option>)}
           </select>
-        )}
-        <textarea name="loQueSePide" rows={2} maxLength={4000} defaultValue={inicial.loQueSePide ?? ""} className="campo mt-2" placeholder="Precisión u otra petición (opcional)" />
+          <textarea name="loQueSePide" rows={3} maxLength={4000} defaultValue={inicial.loQueSePide ?? ""} className="campo mt-2" placeholder="Precisión (opcional)" />
+        </div>
       </div>
       <div className="flex justify-end gap-2">
         <button type="button" onClick={cancelar} className="boton-secundario">Cancelar</button>

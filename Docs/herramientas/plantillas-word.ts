@@ -3,8 +3,10 @@
 // Toma los Word de Docs/insumos y Docs/formatos y cambia sus campos entre corchetes ([RADICADO DEL
 // PROCESO], ☐ CRÍTICO…) por marcadores {radicado}, {chk_CRITICO}… que la app llena
 // (backend/src/services/documentosWord.ts). El diseño del Word no se toca: solo cambia el texto de cada
-// tramo. La ficha sale del modelo V19112026 (ya trae hechos y tipo de contestación) y se le agrega la
-// fila de la petición al despacho (reunión del 23-nov).
+// tramo. La ficha sale del modelo V19112026 (ya trae hechos y tipo de contestación). Ajustes de la firma
+// (2026-12-03): la petición al despacho es el mismo tipo de contestación (ya no tiene fila propia), el
+// título de esa fila cambia con la etapa ({tituloTipo}) y las casillas son casillas de Word que se
+// pueden marcar, alineadas con tabulaciones (antes eran ☐ de texto separados con espacios).
 // Escritos de emergencia (reunión del 23-nov): el nombre, el NIT y las menciones de la entidad pasan a
 // marcadores de los parámetros; lo que la app no sabe (la orden del fallo, las gestiones…) queda entre
 // corchetes para que el auxiliar lo complete en el Word.
@@ -85,16 +87,37 @@ const reglasFicha = (): Regla => {
   }
 }
 
-// Fila nueva de la petición al despacho, con el diseño de la fila "Tipo de contestación" y debajo de ella
-const agregarPeticion = (xml: string) => {
-  const i = xml.indexOf('TIPO DE CONTESTACIÓN')
-  if (i < 0) throw new Error('La ficha no tiene la fila "Tipo de contestación"')
-  const ini = Math.max(xml.lastIndexOf('<w:tr ', i), xml.lastIndexOf('<w:tr>', i))
-  const fin = xml.indexOf('</w:tr>', i) + '</w:tr>'.length
-  const fila = xml.slice(ini, fin)
-  if (!fila.includes('{tipoRespuesta}')) throw new Error('La fila del tipo de contestación no quedó con su marcador')
-  encontrados.add('peticion')
-  return xml.slice(0, fin) + fila.replace('TIPO DE CONTESTACIÓN', 'PETICIÓN AL DESPACHO').replace('{tipoRespuesta}', '{peticion}') + xml.slice(fin)
+// Casilla de Word (control de contenido): se marca con un clic. {chkv_X} es 1 o 0 y {chk_X} el símbolo
+// que se ve; la app llena los dos (documentosWord.ts)
+const FUENTE_CASILLA = '<w:rFonts w:ascii="MS Gothic" w:eastAsia="MS Gothic" w:hAnsi="MS Gothic" w:hint="eastAsia"/>'
+const casillaWord = (rPr: string, clave: string) => {
+  const conFuente = rPr ? rPr.replace('<w:rPr>', `<w:rPr>${FUENTE_CASILLA}`) : `<w:rPr>${FUENTE_CASILLA}</w:rPr>`
+  return '<w:sdt><w:sdtPr><w14:checkbox>' +
+    `<w14:checked w14:val="{chkv_${clave}}"/><w14:checkedState w14:val="2612" w14:font="MS Gothic"/><w14:uncheckedState w14:val="2610" w14:font="MS Gothic"/>` +
+    `</w14:checkbox></w:sdtPr><w:sdtContent><w:r>${conFuente}<w:t>{chk_${clave}}</w:t></w:r></w:sdtContent></w:sdt>` +
+    `<w:r>${rPr}<w:t xml:space="preserve"> </w:t></w:r>`
+}
+
+// Ancho de cada columna de casillas: el estado del caso va en la fila de ancho completo; referencia,
+// actuación y versión, en la columna de valores
+const columnaCasillas = (parrafo: string) => (/\{chk_(CRITICO|SUSPENDIDO)/.test(parrafo) ? 3200 : 2450)
+
+const prepararFicha = (xml: string) => {
+  if (!xml.includes('<w:t>TIPO DE CONTESTACIÓN</w:t>')) throw new Error('La ficha no tiene la fila "Tipo de contestación"')
+  xml = xml.replace('<w:t>TIPO DE CONTESTACIÓN</w:t>', '<w:t xml:space="preserve">{tituloTipo}</w:t>')
+  encontrados.add('tituloTipo')
+  return xml.replace(/<w:p[ >][\s\S]*?<\/w:p>/g, parrafo => {
+    if (!parrafo.includes('{chk_')) return parrafo
+    const ancho = columnaCasillas(parrafo)
+    const tabs = `<w:tabs><w:tab w:val="left" w:pos="${ancho}"/><w:tab w:val="left" w:pos="${ancho * 2}"/></w:tabs>`
+    let p = parrafo.includes('<w:pPr>') ? parrafo.replace('<w:pPr>', `<w:pPr>${tabs}`) : parrafo.replace(/^(<w:p[^>]*>)/, `$1<w:pPr>${tabs}</w:pPr>`)
+    // "CRÍTICO     " → "CRÍTICO" y una tabulación hasta la siguiente casilla
+    p = p.replace(/(<w:t xml:space="preserve">[^<{]*?) {2,}<\/w:t><\/w:r>/g, '$1</w:t></w:r><w:r><w:tab/></w:r>')
+    p = p.replace(/<w:r><w:tab\/><\/w:r>(<\/w:p>)$/, '$1')
+    // El formato del propio tramo: sin cruzar a otro </w:rPr>
+    p = p.replace(/<w:r>(<w:rPr>(?:(?!<\/w:rPr>)[\s\S])*<\/w:rPr>)?<w:t xml:space="preserve">\{chk_(\w+)\} <\/w:t><\/w:r>/g, (_m, rPr: string | undefined, clave: string) => casillaWord(rPr ?? '', clave))
+    return p
+  })
 }
 
 // ── Escritos de emergencia (reunión del 23-nov) ──
@@ -220,9 +243,9 @@ const preparar = async (origen: string, destino: string, regla: Regla, esperados
   await preparar('0. FICHA TECNICA DEL CASO V19112026.docx', 'ficha-tecnica.docx', reglasFicha(), [
     'fechaGeneracion', 'horaGeneracion', 'numeroInterno', 'version', 'chk_CRITICO', 'chk_ALTO', 'chk_ORDINARIO', 'chk_SUSPENDIDO_POR_INSUMOS', 'chk_DEVUELTO_POR_DUPLICIDAD',
     'radicado', 'accionante', 'chk_ACCION_DE_TUTELA', 'chk_ACCION_DE_CUMPLIMIENTO', 'despacho', 'chk_CONTESTACION', 'chk_IMPUGNACION', 'chk_CUMPLIMIENTO',
-    'chk_REQUERIMIENTO_PREVIO', 'chk_DESACATO', 'derechos', 'tipoRespuesta', 'hechos', 'peticion', 'fechaVencimiento', 'horaVencimiento', 'tiempoRestante',
+    'chk_REQUERIMIENTO_PREVIO', 'chk_DESACATO', 'derechos', 'tipoRespuesta', 'tituloTipo', 'hechos', 'fechaVencimiento', 'horaVencimiento', 'tiempoRestante',
     'chk_V1', 'chk_V2', 'fechaEntrega', 'horaEntrega', 'anexos', 'elaboro', 'reviso'
-  ], agregarPeticion, FORMATOS)
+  ], prepararFicha, FORMATOS)
   await preparar('1.1. SOLICITUD EXPEDIENTE DIGITAL A DESPACHO.docx', 'solicitud-expediente.docx', reglasExpediente(), [
     'juzgado', 'correoJuzgado', 'radicado', 'accionante', 'entidadCompleta', 'nitEntidad', 'apoderado', 'correoApoderado', 'ccApoderado', 'tpApoderado'
   ])

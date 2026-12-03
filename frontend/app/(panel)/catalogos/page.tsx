@@ -1,18 +1,17 @@
 import Link from "next/link"
 import clsx from "clsx"
-import { Scale, MessageSquareText, ClipboardList, Gavel, type LucideIcon } from "lucide-react"
+import { Scale, MessageSquareText, ClipboardList, type LucideIcon } from "lucide-react"
 import { obtener } from "@/src/lib/api"
 import { requiereRol } from "@/src/auth/dal"
 import ListaCatalogo, { type ItemCatalogo } from "./ListaCatalogo"
 
-type Catalogo = "DERECHO" | "TIPO_RESPUESTA" | "INSUMO" | "PETICION"
+type Catalogo = "DERECHO" | "TIPO_RESPUESTA" | "INSUMO"
 
 const PESTANAS: { clave: Catalogo, nombre: string, Icono: LucideIcon }[] = [
   { clave: "DERECHO", nombre: "Derechos", Icono: Scale },
-  { clave: "TIPO_RESPUESTA", nombre: "Tipos de respuesta", Icono: MessageSquareText },
-  { clave: "INSUMO", nombre: "Matriz de insumos", Icono: ClipboardList },
-  // Reunión 23-nov: lo que se pide al despacho, por etapa (va en la ficha técnica)
-  { clave: "PETICION", nombre: "Peticiones", Icono: Gavel }
+  // Un solo catálogo por etapa: antes también estaba "Peticiones", que era lo mismo (ajustes del 2026-12-03)
+  { clave: "TIPO_RESPUESTA", nombre: "Tipos de contestación", Icono: MessageSquareText },
+  { clave: "INSUMO", nombre: "Matriz de insumos", Icono: ClipboardList }
 ]
 
 export default async function CatalogosPage({ searchParams }: { searchParams: Promise<{ catalogo?: string }> }) {

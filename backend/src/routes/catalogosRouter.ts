@@ -111,8 +111,10 @@ router.post('/items', administran, body('catalogo').isIn(CATALOGOS), body('nombr
     if (catalogo === 'INSUMO' && !(req.body.grupo?.trim() && req.body.clase)) throw new ErrorNegocio('Indique el grupo y si es documento o información')
     // La petición siempre es de una etapa: el auxiliar solo ve las de la etapa de su actuación
     if (catalogo === 'PETICION' && !(ETAPAS_PROCESO as readonly string[]).includes(req.body.grupo)) throw new ErrorNegocio('Indique la etapa de la petición')
+    // Ajustes de la firma (2026-12-03): el tipo de contestación puede ser de una etapa o, sin grupo, de todas
+    if (catalogo === 'TIPO_RESPUESTA' && req.body.grupo && !(ETAPAS_PROCESO as readonly string[]).includes(req.body.grupo)) throw new ErrorNegocio('Etapa no válida')
     const orden = (await ItemCatalogo.max<number, ItemCatalogo>('orden', { where: { catalogo } })) ?? 0
-    const agrupado = catalogo === 'INSUMO' || catalogo === 'PETICION'
+    const agrupado = catalogo === 'INSUMO' || catalogo === 'PETICION' || (catalogo === 'TIPO_RESPUESTA' && !!req.body.grupo)
     // Lo crea la firma: no es supuesto
     res.status(201).json(await ItemCatalogo.create({
       catalogo, nombre, grupo: agrupado ? req.body.grupo.trim() : null, clase: catalogo === 'INSUMO' ? req.body.clase : null, orden: orden + 1
@@ -131,6 +133,10 @@ router.put('/items/:id', administran, param('id').isInt(), ...validarItem, body(
     const cambios: Record<string, unknown> = {}
     for (const campo of ['nombre', 'activo', 'supuesto'] as const) if (campo in req.body) cambios[campo] = req.body[campo]
     if (item.catalogo === 'INSUMO') for (const campo of ['grupo', 'clase'] as const) if (req.body[campo]) cambios[campo] = req.body[campo]
+    if (item.catalogo === 'TIPO_RESPUESTA' && 'grupo' in req.body) {
+      if (req.body.grupo && !(ETAPAS_PROCESO as readonly string[]).includes(req.body.grupo)) throw new ErrorNegocio('Etapa no válida')
+      cambios.grupo = req.body.grupo || null
+    }
     if (item.catalogo === 'PETICION' && req.body.grupo) {
       if (!(ETAPAS_PROCESO as readonly string[]).includes(req.body.grupo)) throw new ErrorNegocio('Indique la etapa de la petición')
       cambios.grupo = req.body.grupo
@@ -147,7 +153,7 @@ router.put('/items/:id', administran, param('id').isInt(), ...validarItem, body(
 // ── Usuarios y perfiles ──
 router.get('/usuarios', async (req, res) => {
   const usuarios = await Usuario.findAll({
-    attributes: ['id', 'nombre', 'correo', 'activo', 'capacidadDiaria', 'ultimoIngreso', 'debeCambiarContrasena', 'equipoId'],
+    attributes: ['id', 'nombre', 'correo', 'activo', 'capacidadDiaria', 'ultimoIngreso', 'debeCambiarContrasena', 'equipoId', 'equiposAdicionales'],
     include: [{ model: Rol, attributes: ['codigo', 'nombre'], through: { attributes: [] } }, { model: Equipo, attributes: ['id', 'nombre'] }],
     order: [['nombre', 'ASC']]
   })
@@ -261,14 +267,25 @@ router.put('/equipos/:id', administran, param('id').isInt(), validarEtapas, mane
   }
 })
 
-// El coordinador arma los equipos: mueve una persona a un equipo (o la saca con equipoId null)
-router.put('/equipos/miembro/:usuarioId', administran, param('usuarioId').isInt(), manejarErroresEntrada, async (req, res) => {
+// El coordinador arma los equipos. Ajustes de la firma (2026-12-03): una persona puede estar en varios.
+// modo AGREGAR la suma a este equipo sin sacarla del suyo; MOVER la deja solo en este; QUITAR la saca
+// de este (si era el principal, el siguiente de sus equipos pasa a serlo)
+router.put('/equipos/miembro/:usuarioId', administran, param('usuarioId').isInt(), body('modo').optional().isIn(['AGREGAR', 'MOVER', 'QUITAR']), manejarErroresEntrada, async (req, res) => {
   try {
     const usuario = await Usuario.findByPk(Number(req.params.usuarioId))
     if (!usuario) throw new ErrorNegocio('Usuario no existe', 404)
     const equipoId = req.body.equipoId ? Number(req.body.equipoId) : null
+    const modo = String(req.body.modo ?? (equipoId ? 'MOVER' : 'QUITAR'))
     if (equipoId && !(await Equipo.findByPk(equipoId))) throw new ErrorNegocio('El equipo no existe', 404)
-    await usuario.update({ equipoId })
+    const adicionales = usuario.equiposAdicionales ?? []
+    if (modo === 'MOVER') await usuario.update({ equipoId, equiposAdicionales: [] })
+    else if (modo === 'AGREGAR') {
+      if (!equipoId) throw new ErrorNegocio('Indique el equipo')
+      if (!usuario.equipoId) await usuario.update({ equipoId })
+      else if (usuario.equipoId !== equipoId && !adicionales.includes(equipoId)) await usuario.update({ equiposAdicionales: [...adicionales, equipoId] })
+    } else if (!equipoId) await usuario.update({ equipoId: null, equiposAdicionales: [] })
+    else if (usuario.equipoId === equipoId) await usuario.update({ equipoId: adicionales[0] ?? null, equiposAdicionales: adicionales.slice(1) })
+    else await usuario.update({ equiposAdicionales: adicionales.filter(e => e !== equipoId) })
     res.json({ ok: true })
   } catch (error) {
     responderError(res, error)

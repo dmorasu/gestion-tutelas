@@ -69,6 +69,12 @@ export const PARAMETROS_BASE = {
   // Reunión 18-nov: dos cortes al día. Las horas son supuesto; el segundo va antes del fin del día del ANS
   // (15:00) para que lo detectado en la mañana se emita el mismo día hábil (ANS-08)
   HORAS_CORTE_ALERTAS: { valor: ['10:00', '14:30'], descripcion: 'Horas (HH:MM) de los cortes del día hábil en que sale al cliente un solo correo con las alertas pendientes' },
+  // Ajustes de la firma (2026-12-03): las alertas de término y la del cumplimiento sin asignar son del
+  // equipo de la firma, no del cliente. Van en un correo aparte y no cuentan en ANS-08
+  ALERTAS_INTERNAS: { valor: ['TERMINO_PROXIMO', 'TERMINO_VENCIDO', 'CUMPLIMIENTO_PENDIENTE'], fuente: 'Ajustes de la firma 2026-12-03', descripcion: 'Tipos de alerta que se quedan en la firma (TERMINO_PROXIMO, TERMINO_VENCIDO, FALTA_INSUMOS, DESACATO, DUPLICIDAD, CUMPLIMIENTO_PENDIENTE). No salen al cliente en el corte' },
+  CORREOS_ALERTAS_INTERNAS: { valor: [] as string[], descripcion: 'A quién van las alertas internas. Vacío: a los coordinadores activos' },
+  // Supuesto: las gestiones del incidente de desacato. La firma ajusta la lista
+  SENTIDOS_GESTION_DESACATO: { valor: ['Requerimiento previo al desacato', 'Apertura del incidente de desacato', 'Auto de pruebas', 'Sanción por desacato', 'Consulta de la sanción'], descripcion: 'Sentido de la gestión que se escoge en la etapa de desacato (va en la ficha técnica)' },
   ENVIO_AUTOMATICO_ALERTAS: { valor: true, fuente: 'Reunión 18-nov', descripcion: 'Enviar solas las alertas en cada corte. Apagado, solo salen cuando un asistente o el coordinador las envía' },
   FECHA_INICIO_PLAN: { valor: '', descripcion: 'Fecha del acta de inicio (AAAA-MM-DD): desde ahí cuenta el avance del plan de choque (ANS-04)' },
   META_DIARIA_PLAN: { valor: 168, fuente: 'Manual §13', descripcion: 'ANS-04: primeros escritos por día hábil que comprometió el plan de choque' },

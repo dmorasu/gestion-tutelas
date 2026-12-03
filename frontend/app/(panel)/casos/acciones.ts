@@ -135,3 +135,12 @@ export async function guardarFicha(casoId: number, datos: { resumenHechos: strin
   revalidatePath(`/casos/${casoId}`)
   return { ok: true }
 }
+
+// Ajustes de la firma (2026-12-03): con el fallo, el proceso sigue en el mismo caso con otra etapa
+export async function continuarProceso(casoId: number, datos: Record<string, unknown>): Promise<Resultado> {
+  const r = await fetchApi(`/casos/${casoId}/continuar`, { method: "POST", body: JSON.stringify(datos) })
+  if (!r.ok) return { ok: false, errores: await leerErrores(r) }
+  revalidatePath(`/casos/${casoId}`)
+  revalidatePath("/casos")
+  return { ok: true, datos: await r.json() }
+}

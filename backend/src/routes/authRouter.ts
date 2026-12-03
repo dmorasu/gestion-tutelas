@@ -6,6 +6,7 @@ import { manejarErroresEntrada } from '../middleware/validacion'
 import { contrasenaSegura } from '../utils/politicaContrasena'
 import { cifrarContrasena, contrasenaCoincide, hashDeRelleno } from '../utils/contrasenas'
 import { ipCliente, minutosBloqueo, registrarExito, registrarFallo } from '../utils/intentosLogin'
+import { equiposDe } from '../services/reparto'
 
 const router = Router()
 
@@ -38,7 +39,7 @@ router.post('/login',
 
 router.get('/me', autenticacion, (req, res) => {
   const u = req.usuario!
-  res.json({ id: u.id, nombre: u.nombre, correo: u.correo, roles: req.roles ?? [], equipoId: u.equipoId ?? null, debeCambiarContrasena: u.debeCambiarContrasena })
+  res.json({ id: u.id, nombre: u.nombre, correo: u.correo, roles: req.roles ?? [], equipoId: u.equipoId ?? null, equipos: equiposDe(u), debeCambiarContrasena: u.debeCambiarContrasena })
 })
 
 // Cambio de contraseña (obligatorio con la temporal). Cierra las demás sesiones: devuelve un token nuevo

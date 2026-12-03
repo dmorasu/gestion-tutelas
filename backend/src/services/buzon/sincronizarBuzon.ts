@@ -141,9 +141,38 @@ const asociar = async (correo: Correo, actuacion: { id?: number, casoId: number 
 const numerosInternos = (correo: Correo) =>
   [...new Set([...`${correo.asunto ?? ''} ${correo.cuerpoTexto ?? ''}`.matchAll(/\bGPA-(\d{4})-(\d{5})\b/gi)].map(m => `GPA-${m[1]}-${m[2]}`))]
 
+// =====================================
+// REBOTES (2026-12-03)
+// El aviso de "no se pudo entregar" de Exchange llega al buzón que envió, en el mismo hilo. Se marca
+// el correo de salida con el error, para que se vea en el caso que no llegó, y el aviso queda
+// asociado sin pedir atención (antes quedaba como un seguimiento más y nadie se enteraba)
+// =====================================
+const esRebote = (correo: Correo) =>
+  /^(undeliverable|no se puede entregar|no se pudo entregar|non ?remis|delivery status notification|mail delivery failed|returned mail)/i.test(correo.asunto ?? '') ||
+  /^(microsoftexchange[0-9a-f]*|postmaster|mailer-daemon)@/i.test(correo.remitente ?? '')
+
+const motivoRebote = (texto: string) => {
+  const destino = /message to (\S+@\S+?) couldn't be delivered/i.exec(texto)?.[1] ?? /mensaje (?:para|a) (\S+@\S+?) no se pudo entregar/i.exec(texto)?.[1]
+  const razon = /^.*(?:wasn't found|no se encontr|does not exist|no existe|rejected|rechaz|blocked|bloque|quota|lleno).*$/im.exec(texto)?.[0]?.trim()
+  return `El correo rebotó${destino ? ` en ${destino}` : ''}${razon ? `: ${razon}` : ''}`.slice(0, 2000)
+}
+
+const atenderRebote = async (correo: Correo) => {
+  const enviado = correo.conversationId
+    ? await Correo.findOne({ where: { conversationId: correo.conversationId, direccion: 'SALIENTE', buzon: correo.buzon, fechaCorreo: { [Op.lte]: correo.fechaCorreo } }, order: [['fechaCorreo', 'DESC']] })
+    : null
+  if (enviado) await enviado.update({ estado: 'ERROR', error: motivoRebote(correo.cuerpoTexto ?? '') })
+  await correo.update({ estado: 'ASOCIADO', proposito: 'REBOTE', porRevisar: false, casoId: enviado?.casoId ?? null, actuacionId: enviado?.actuacionId ?? null })
+}
+
 export const asociarCorreo = async (correo: Correo) => {
+  if (correo.direccion === 'ENTRANTE' && esRebote(correo)) return atenderRebote(correo)
+  // Una asignación nueva que la entidad manda respondiendo en el hilo de otra (el fallo que abre la
+  // impugnación, el desacato de un caso ya contestado) no es seguimiento: se busca por el radicado y,
+  // si no hay una actuación abierta de esa etapa, queda por registrar ligada al caso
+  const esAsignacion = correo.buzon === 'ASIGNACIONES' && leerAsunto(correo.asunto).tipo === 'ASIGNACION'
   // 1. Por el hilo: respuesta a un correo que envió la app (insumos, datos faltantes, entrega)
-  if (correo.conversationId) {
+  if (correo.conversationId && !esAsignacion) {
     const enviado = await Correo.findOne({
       where: { conversationId: correo.conversationId, direccion: 'SALIENTE', actuacionId: { [Op.ne]: null } },
       order: [['fechaCorreo', 'DESC']]

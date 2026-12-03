@@ -10,11 +10,12 @@ import AccionesCorreo from "./AccionesCorreo"
 import AtenderRespuesta, { type Contexto } from "./AtenderRespuesta"
 import Documento from "@/components/ui/Documento"
 import BarraAtencion from "./BarraAtencion"
+import BotonNuevaActuacion from "./BotonNuevaActuacion"
 import EnlacesCorreo, { type Enlace } from "./EnlacesCorreo"
 
 type Detalle = {
   correo: {
-    id: number, buzon: string | null, remitente: string | null, nombreRemitente: string | null, para: string[], cc: string[], asunto: string | null,
+    id: number, direccion: string, buzon: string | null, remitente: string | null, nombreRemitente: string | null, para: string[], cc: string[], asunto: string | null,
     cuerpoTexto: string | null, fechaCorreo: string, etapaDetectada: string | null, fuenteEtapa: string | null,
     criticidadDetectada: string | null, vencimientoDetectado: string | null, enlaces: string[], radicados: string[], estado: string,
     porRevisar: boolean, proposito: string | null, responsableId: number | null, tomadoEn: string | null, notaTraslado: string | null,
@@ -139,6 +140,9 @@ export default async function CorreoPage({ params, searchParams }: { params: Pro
                 Este correo ya está {correo.estado === "ASOCIADO" ? "asociado" : "descartado"}.
                 {correo.caso && <> Ver <Link href={`/casos/${correo.caso.id}`} className="enlace">caso {correo.caso.numeroInterno ?? radicado(correo.caso.radicado)}</Link>.</>}
               </p>
+              {correo.estado === "ASOCIADO" && correo.direccion === "ENTRANTE" && correo.proposito === "SEGUIMIENTO" && correo.buzon === "ASIGNACIONES" && (
+                <BotonNuevaActuacion correoId={correo.id} />
+              )}
               {correo.porRevisar && correo.caso && (
                 contexto
                   ? <AtenderRespuesta correoId={correo.id} casoId={correo.caso.id} proposito={correo.proposito} contexto={contexto} sugerencia={sugerenciaRespuesta} />

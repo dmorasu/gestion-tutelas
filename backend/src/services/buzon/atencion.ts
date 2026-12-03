@@ -83,3 +83,35 @@ export const avisarSinAtender = async () => {
   await Correo.update({ avisoSinAtenderEn: ahora }, { where: { id: pendientes.map(c => c.id) } })
   return pendientes.length
 }
+
+// =====================================
+// AVISO INTERNO SOBRE UN CASO (ajustes de la firma, 2026-12-03)
+// Para avisar a una persona del equipo de algo que pasó en su caso (por ejemplo, que el auxiliar cargó
+// la corrección que pidió el revisor). Sale del buzón de asignaciones y queda en los correos del caso
+// =====================================
+export const enviarAvisoInterno = async (d: {
+  para: string[], asunto: string, titulo: string, texto: string, casoId: number, actuacionId: number | null, usuarioId: number | null
+}) => {
+  const para = [...new Set(d.para.filter(Boolean))]
+  if (!para.length) return null
+  const url = `${process.env.URL_FRONTEND ?? ''}/casos/${d.casoId}${d.actuacionId ? `?tab=actuacion&actuacion=${d.actuacionId}` : ''}`
+  const escapar = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;')
+  const html = armarCorreoHtml({
+    titulo: d.titulo,
+    cuerpoHtml: `${d.texto.split('\n').map(l => `<p style="margin:0 0 10px 0;">${escapar(l)}</p>`).join('')}<p style="margin:14px 0 0 0;"><a href="${url}" style="color:#1e293b;">Abrir el caso</a></p>`,
+    buzon: 'asignaciones',
+    logoSrc: `cid:${CID_LOGO}`
+  })
+  const registro = {
+    direccion: 'SALIENTE' as const, buzon: 'ASIGNACIONES' as const, remitente: direccionBuzon('ASIGNACIONES'), para, cc: [], asunto: d.asunto,
+    cuerpoTexto: d.texto, fechaCorreo: new Date(), radicados: [], proposito: 'AVISO_INTERNO', casoId: d.casoId, actuacionId: d.actuacionId, usuarioId: d.usuarioId
+  }
+  if (modoEnvio() === 'SIMULADO') return Correo.create({ ...registro, estado: 'SIMULADO' })
+  try {
+    const logo = logoIncrustado()
+    const enviado = await enviarCorreo('ASIGNACIONES', { para, asunto: d.asunto, html, adjuntos: logo ? [logo] : [] })
+    return Correo.create({ ...registro, estado: 'ENVIADO', graphId: enviado.graphId, conversationId: enviado.conversationId })
+  } catch (error) {
+    return Correo.create({ ...registro, estado: 'ERROR', error: String(error instanceof Error ? error.message : error).slice(0, 2000) })
+  }
+}

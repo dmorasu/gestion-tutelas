@@ -158,7 +158,7 @@ export const renderizar = (codigo: CodigoPlantilla, base: BasePlantilla, valores
   return { asunto, texto, html }
 }
 
-const prefijoAsunto = () => {
+export const prefijoAsunto = () => {
   const prefijo = (parametro<string>('PREFIJO_ASUNTO') ?? '').trim()
   return prefijo ? `${prefijo} - ` : ''
 }
@@ -287,7 +287,9 @@ const plantillaVigente = async (codigo: CodigoPlantilla): Promise<BasePlantilla>
 export const enviarPlantilla = async (d: DatosEnvio) => {
   const buzon = PLANTILLAS[d.codigo].buzon
   const para = [...new Set(d.para.map(c => c.trim().toLowerCase()).filter(Boolean))]
-  if (!para.length) throw new ErrorNegocio(`No hay destinatarios para "${PLANTILLAS[d.codigo].nombre}"`)
+  // En modo prueba todo va al buzón de pruebas: se deja probar el circuito aunque aún no estén
+  // configurados los destinatarios de la entidad (CORREOS_INSUMOS, CORREOS_ENTREGA…)
+  if (!para.length && !destinoDePrueba()) throw new ErrorNegocio(`No hay destinatarios para "${PLANTILLAS[d.codigo].nombre}"`)
   const base = await plantillaVigente(d.codigo)
   const { actuacion, valores } = d.actuacionId
     ? await valoresDeActuacion(d.actuacionId, d.extra)

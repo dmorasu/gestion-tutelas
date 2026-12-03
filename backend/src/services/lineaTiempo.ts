@@ -102,13 +102,15 @@ const describir = (h: HistorialCaso, etapa: string | null): Pick<EventoCaso, 'ti
       return { tipo: 'DEVOLUCION', titulo: cambio(c, 'Nueva entrega') ? 'Corrigió la devolución' : 'Actualizó la devolución' }
     }
     case 'RADICACION': return { tipo: 'RADICACION', titulo: 'Registró la radicación en el juzgado' }
-    case 'DECISION': return { tipo: 'RADICACION', titulo: 'Registró una decisión judicial' }
+    case 'DECISION': return { tipo: 'RADICACION', titulo: 'Registró un fallo' }
     // Reunión 18-nov: casos relacionados y unidos
     case 'RELACION': {
       const otro = cambio(c, 'Caso relacionado')?.despues ?? 'otro caso'
       const relacion = (cambio(c, 'Relación')?.despues ?? '').toLowerCase()
       return { tipo: 'RELACION', titulo: cambio(c, 'Decisión')?.despues === 'Descartada' ? `Descartó la relación con ${otro}` : `Relacionó con ${otro}${relacion ? ` (${relacion})` : ''}` }
     }
+    // Ajustes de la firma (2026-12-03): la corrección cargada durante la revisión
+    case 'CORRECCION': return { tipo: 'ESCRITO', titulo: cambio(c, 'Corrección cargada') ? `Cargó la corrección del escrito ${cambio(c, 'Versión')?.despues ?? ''}`.trim() : 'El revisor ajustó el escrito' }
     case 'NULIDAD': return { tipo: 'ESTADO', titulo: `Clasificó la nulidad: queda en ${(cambio(c, 'Queda en')?.despues ?? '').toLowerCase()}` }
     case 'UNION': return { tipo: 'RELACION', titulo: `Unió a este caso ${cambio(c, 'Caso unido')?.despues ?? 'otro caso'}` }
     default: return { tipo: 'DATOS', titulo: 'Cambio en el caso' }

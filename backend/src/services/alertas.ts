@@ -1,9 +1,9 @@
 import { Op } from 'sequelize'
-import { Actuacion, Alerta, Caso, CorteAlertas, Decision, SolicitudInsumo } from '../models'
+import { Actuacion, Alerta, Caso, CorteAlertas, Decision, Rol, SolicitudInsumo, Usuario } from '../models'
 import { asignacionEfectiva, finDeDiasHabilesSiguientes } from './plazos'
 import { parametro } from './parametros'
-import { enviarPlantilla, valoresDeActuacion } from './buzon/correosSalida'
-import { NOMBRES_ETAPAS } from './constantes'
+import { enviarPlantilla, prefijoAsunto, valoresDeActuacion } from './buzon/correosSalida'
+import { NOMBRES_ETAPAS, ROLES } from './constantes'
 import { enBogota, minutosDeHora, textoFechaHora } from '../utils/fechaColombia'
 import { esDiaHabil, esMedioDia } from '../utils/diasHabiles'
 import { ErrorNegocio } from '../utils/errores'
@@ -97,13 +97,33 @@ const destinatarios = () => {
   return para
 }
 
-// Una alerta sola por escrito al cliente (buzón de asignaciones), con la ficha del caso. Sirve para lo
-// que no puede esperar al corte y para reenviar una que ya salió
+// =====================================
+// ALERTAS INTERNAS O AL CLIENTE (ajustes de la firma, 2026-12-03)
+// Las de término (próximo y vencido) y la del cumplimiento sin asignar son del equipo de la firma: no
+// salen al cliente en el corte, van en un correo aparte a CORREOS_ALERTAS_INTERNAS (o a los
+// coordinadores) y no cuentan en ANS-08. Qué tipos son internos lo dice el parámetro ALERTAS_INTERNAS
+// =====================================
+export const esInterna = (tipo: Alerta['tipo']) => parametro<string[]>('ALERTAS_INTERNAS').includes(tipo)
+
+const destinatariosInternos = async () => {
+  const para = parametro<string[]>('CORREOS_ALERTAS_INTERNAS').filter(Boolean)
+  if (para.length) return para
+  const coordinadores = await Usuario.findAll({
+    where: { activo: true }, attributes: ['correo'],
+    include: [{ model: Rol, where: { codigo: ROLES.COORDINADOR }, attributes: [], through: { attributes: [] } }]
+  })
+  if (!coordinadores.length) throw new ErrorNegocio('No hay a quién enviar las alertas internas: configure CORREOS_ALERTAS_INTERNAS o active un coordinador')
+  return coordinadores.map(c => c.correo)
+}
+
+// Una alerta sola por escrito (buzón de asignaciones), con la ficha del caso: al cliente o, si es
+// interna, al equipo de la firma. Sirve para lo que no puede esperar al corte y para reenviar
 const enviarSuelta = async (alerta: Alerta, usuarioId: number, nota?: string | null) => {
   const detalle = [alerta.mensaje, nota?.trim()].filter(Boolean).join('\n\n')
+  const interna = esInterna(alerta.tipo)
   const correo = await enviarPlantilla({
-    codigo: 'ALERTA', actuacionId: alerta.actuacionId, para: destinatarios(),
-    extra: { detalle, tipoAlerta: NOMBRES_ALERTA[alerta.tipo].toUpperCase() }, usuarioId
+    codigo: 'ALERTA', actuacionId: alerta.actuacionId, para: interna ? await destinatariosInternos() : destinatarios(),
+    extra: { detalle, tipoAlerta: `${interna ? 'INTERNA · ' : ''}${NOMBRES_ALERTA[alerta.tipo].toUpperCase()}` }, usuarioId
   })
   if (correo.estado === 'ERROR') throw new ErrorNegocio(`No se pudo enviar la alerta: ${correo.error}`)
   return correo
@@ -179,7 +199,10 @@ export const enviarCorte = async (d: { hora: string | null, usuarioId: number | 
   const ahora = new Date()
   // Lo último antes de enviar: que el corte lleve todo lo que hay en este momento
   await detectarAlertas()
-  const pendientes = await Alerta.findAll({ where: { estado: 'PENDIENTE' }, order: [['tipo', 'ASC'], ['fechaDeteccion', 'ASC']] })
+  const todas = await Alerta.findAll({ where: { estado: 'PENDIENTE' }, order: [['tipo', 'ASC'], ['fechaDeteccion', 'ASC']] })
+  // Las internas salen al mismo tiempo, pero al equipo de la firma; si fallan, siguen pendientes
+  await enviarInternas(todas.filter(a => esInterna(a.tipo)), ahora, d.usuarioId).catch(error => console.error('❌ Alertas internas del corte', error))
+  const pendientes = todas.filter(a => !esInterna(a.tipo))
   const { dia, minutos } = enBogota(ahora)
   const base = { dia, hora: d.hora ?? hhmm(minutos), automatico: d.hora !== null, usuarioId: d.usuarioId }
   // Un corte sin alertas no se envía, pero queda registrado (así el automático no se repite)
@@ -205,6 +228,21 @@ export const enviarCorte = async (d: { hora: string | null, usuarioId: number | 
     { where: { id: pendientes.map(a => a.id), estado: 'PENDIENTE' } }
   )
   return corte
+}
+
+// Las internas del corte, en un correo aparte al equipo de la firma (sin registro de corte: el corte es
+// lo que sale al cliente)
+const enviarInternas = async (internas: Alerta[], ahora: Date, usuarioId: number | null) => {
+  if (!internas.length) return
+  const correo = await enviarPlantilla({
+    codigo: 'ALERTAS_CORTE', actuacionId: null, para: await destinatariosInternos(), usuarioId,
+    extra: { cantidad: String(internas.length), prefijoAsunto: `${prefijoAsunto()}INTERNAS - `, fechaCorte: textoFechaHora(ahora), detalle: await detalleCorte(internas) }
+  })
+  if (correo.estado === 'ERROR') throw new Error(correo.error ?? 'No salió el correo de las alertas internas')
+  await Alerta.update(
+    { estado: 'EMITIDA', fechaEmision: correo.fechaCorreo, ultimoEnvio: correo.fechaCorreo, vecesEnviada: 1, correoId: correo.id, usuarioId },
+    { where: { id: internas.map(a => a.id), estado: 'PENDIENTE' } }
+  )
 }
 
 // Lo llama el worker cada minuto: envía el corte de hoy cuya hora ya pasó y que no se ha enviado.

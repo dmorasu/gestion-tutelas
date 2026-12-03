@@ -4,7 +4,7 @@ import TarjetaEquipo, { type Persona } from "./TarjetaEquipo"
 import NuevoEquipo from "./NuevoEquipo"
 
 type Equipo = { id: number, nombre: string, etapas: string[], activo: boolean }
-type Usuario = { id: number, nombre: string, activo: boolean, equipoId: number | null, roles: { codigo: string }[], equipo: { nombre: string } | null }
+type Usuario = { id: number, nombre: string, activo: boolean, equipoId: number | null, equiposAdicionales?: number[], roles: { codigo: string }[], equipo: { nombre: string } | null }
 
 // Solo revisores y auxiliares forman equipos: asistentes y coordinador son transversales
 const rolDe = (u: Usuario): Persona["rol"] | null =>
@@ -15,7 +15,7 @@ export default async function EquiposPage() {
   const [equipos, usuarios] = await Promise.all([obtener<Equipo[]>("/catalogos/equipos"), obtener<Usuario[]>("/catalogos/usuarios")])
   const personas: Persona[] = usuarios
     .filter(u => u.activo && rolDe(u))
-    .map(u => ({ id: u.id, nombre: u.nombre, rol: rolDe(u)!, equipoId: u.equipoId, equipo: u.equipo?.nombre ?? null }))
+    .map(u => ({ id: u.id, nombre: u.nombre, rol: rolDe(u)!, equipoId: u.equipoId, equipos: [u.equipoId, ...(u.equiposAdicionales ?? [])].filter((x): x is number => !!x), equipo: u.equipo?.nombre ?? null }))
   const sinEquipo = personas.filter(p => !p.equipoId)
 
   return (
@@ -38,7 +38,7 @@ export default async function EquiposPage() {
 
       <div className="grid lg:grid-cols-2 gap-4">
         {equipos.map(e => (
-          <TarjetaEquipo key={e.id} equipo={e} miembros={personas.filter(p => p.equipoId === e.id)} otros={personas.filter(p => p.equipoId !== e.id)} />
+          <TarjetaEquipo key={e.id} equipo={e} miembros={personas.filter(p => p.equipos.includes(e.id))} otros={personas.filter(p => !p.equipos.includes(e.id))} />
         ))}
       </div>
 

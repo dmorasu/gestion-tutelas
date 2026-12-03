@@ -36,6 +36,9 @@ const ETAPAS_POR_PALABRA: [RegExp, Etapa][] = [
 ]
 
 const TIPOS_POR_PALABRA: [RegExp, TipoAsunto][] = [
+  // La entidad manda el fallo para que el proceso siga (impugnación, cumplimiento): es una asignación
+  // cuya etapa escoge la asistencia al registrarla (ajustes de la firma, 2026-12-03)
+  [/^FALLO( DE (PRIMERA|SEGUNDA)( INSTANCIA)?)?$/, 'ASIGNACION'],
   [/^SOLICITUD DE INSUMOS$/, 'SOLICITUD_INSUMOS'],
   [/^ENTREGA V ?1$/, 'ENTREGA_V1'],
   [/^ENTREGA V ?2$/, 'ENTREGA_V2']

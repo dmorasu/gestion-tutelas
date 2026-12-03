@@ -5,7 +5,8 @@ import { Actuacion, Archivo } from '../models'
 import { manejarErroresEntrada } from '../middleware/validacion'
 import { leerArchivo } from '../services/almacenamiento'
 import { guardarEnExpediente, type Subcarpeta } from '../services/expediente'
-import { escritoEnElaboracion } from '../services/flujoEscritos'
+import { avisarNuevaCarga, escritoEnElaboracion } from '../services/flujoEscritos'
+import type { Escrito } from '../models'
 import { exigirResponsable, exigirRevisor } from '../services/permisosActuacion'
 import { responderError, ErrorNegocio } from '../utils/errores'
 
@@ -50,8 +51,9 @@ router.post('/',
       const tipo = req.body.tipo as typeof TIPOS_CARGA[number]
       let sub: Subcarpeta = tipo === 'INSUMO' ? 'Insumos' : 'Soportes'
       let escritoId: number | null = null
+      let escrito: Escrito | null = null
       if (tipo === 'ESCRITO' || tipo === 'ANEXO') {
-        const escrito = await escritoEnElaboracion(actuacion.id)
+        escrito = await escritoEnElaboracion(actuacion.id)
         // Con el revisor, solo él (o el coordinador) cambia el paquete: puede corregir algo menor y entregar
         if (escrito.estado === 'EN_REVISION') exigirRevisor(req, actuacion)
         sub = `Escritos/V${escrito.version}`
@@ -63,6 +65,10 @@ router.post('/',
         const nombre = Buffer.from(a.originalname, 'latin1').toString('utf8')
         guardados.push(await guardarEnExpediente({ actuacionId: actuacion.id, sub, nombre, contenido: a.buffer, tipoMime: a.mimetype, tipo, escritoId, usuarioId: req.usuario!.id }))
       }
+      // Una carga durante la revisión (la corrección del auxiliar o un ajuste del revisor) queda en la
+      // bitácora y se le avisa al otro
+      if (escrito) await avisarNuevaCarga({ actuacionId: actuacion.id, escrito, nombres: guardados.map(g => g.nombre), usuario: { id: req.usuario!.id, nombre: req.usuario!.nombre } })
+        .catch(error => console.error('❌ Bitácora de la nueva carga', error))
       res.status(201).json(guardados)
     } catch (error) {
       responderError(res, error)

@@ -331,6 +331,21 @@ router.post('/enlaces/:id/descartar', registran, param('id').isInt(), body('moti
   }
 })
 
+// Ajustes de la firma (2026-12-03): una asignación nueva que quedó como seguimiento de una actuación
+// (llegó en el hilo de otra) vuelve a la bandeja para registrarla como otra etapa del mismo caso
+router.post('/:id/por-registrar', registran, param('id').isInt(), manejarErroresEntrada, async (req, res) => {
+  try {
+    const correo = await Correo.findByPk(Number(req.params.id))
+    if (!correo || correo.direccion !== 'ENTRANTE' || correo.estado !== 'ASOCIADO' || correo.proposito !== 'SEGUIMIENTO') {
+      throw new ErrorNegocio('Solo un correo de seguimiento se puede registrar como una asignación nueva')
+    }
+    await correo.update({ estado: 'POR_REGISTRAR', actuacionId: null, proposito: null, porRevisar: false, usuarioId: req.usuario!.id })
+    res.json({ ok: true })
+  } catch (error) {
+    responderError(res, error)
+  }
+})
+
 // Publicidad, respuestas automáticas, correos que no son de tutelas
 router.post('/:id/descartar', registran, param('id').isInt(), body('motivo').isString().notEmpty().withMessage('Indique por qué se descarta'), manejarErroresEntrada, async (req, res) => {
   try {

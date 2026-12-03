@@ -76,6 +76,13 @@ export class Usuario extends Model {
   @BelongsTo(() => Equipo)
   declare equipo?: Equipo
 
+  // Otros equipos en los que también trabaja (ajustes de la firma, 2026-12-03): el reparto y lo que
+  // ve el revisor cuentan todos. equipoId sigue siendo el principal
+  @Default([])
+  @AllowNull(false)
+  @Column(DataType.ARRAY(DataType.INTEGER))
+  declare equiposAdicionales: number[]
+
   @BelongsToMany(() => Rol, () => UsuarioRol)
   declare roles?: Rol[]
 }

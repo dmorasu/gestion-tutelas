@@ -53,7 +53,10 @@ const AJUSTES: string[] = [
   // 2026-11-23 · Ajustes de la firma: petición en la ficha y escrito de emergencia con su alcance
   `ALTER TABLE actuaciones ADD COLUMN IF NOT EXISTS "peticionIds" INTEGER[] NOT NULL DEFAULT '{}'`,
   `ALTER TABLE actuaciones ADD COLUMN IF NOT EXISTS "alcancePendiente" BOOLEAN NOT NULL DEFAULT false`,
-  `ALTER TABLE escritos ADD COLUMN IF NOT EXISTS clase VARCHAR(12) NOT NULL DEFAULT 'PRINCIPAL'`
+  `ALTER TABLE escritos ADD COLUMN IF NOT EXISTS clase VARCHAR(12) NOT NULL DEFAULT 'PRINCIPAL'`,
+  // 2026-12-03 · Ajustes de la firma: sentido de la gestión en desacato y personas en varios equipos
+  `ALTER TABLE actuaciones ADD COLUMN IF NOT EXISTS "sentidoGestion" VARCHAR(120)`,
+  `ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS "equiposAdicionales" INTEGER[] NOT NULL DEFAULT '{}'`
 ]
 
 // Una tabla que aún no existe se salta: sync() la acaba de crear completa con el modelo

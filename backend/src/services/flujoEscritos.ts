@@ -1,6 +1,7 @@
 import { Op } from 'sequelize'
 import { Actuacion, Archivo, Caso, Correo, Decision, Devolucion, Escrito, HistorialCaso, ItemCatalogo, RadicacionJuzgado, SolicitudInsumo, Usuario } from '../models'
 import { enviarPlantilla, listaCorreo, NOTA_EXPEDIENTE } from './buzon/correosSalida'
+import { enviarAvisoInterno } from './buzon/atencion'
 import { escritoEmergencia, existePlantilla, generarFicha, solicitudExpediente, versionDeClase } from './documentosWord'
 import { carpetaCaso, compartirCarpeta, moverArchivo } from './almacenamiento'
 import { carpetaActuacion, guardarEnExpediente } from './expediente'
@@ -236,7 +237,9 @@ const escritoActual = async (actuacionId: number, estados: string[], mensaje: st
 }
 
 // Datos de la ficha técnica que el auxiliar completa al enviar a revisión (reunión del 23-nov)
-export type DatosFicha = { resumenHechos?: string | null, derechosIds?: number[], peticionIds?: number[], loQueSePide?: string | null }
+// Ajustes de la firma (2026-12-03): tipo de contestación y petición son lo mismo; queda el tipo de
+// contestación (con la etapa que corresponda) y un texto libre opcional para precisar
+export type DatosFicha = { resumenHechos?: string | null, derechosIds?: number[], tipoRespuestaId?: number | null, loQueSePide?: string | null }
 
 const guardarDatosFicha = async (a: Actuacion, f: DatosFicha) => {
   const caso = await Caso.findByPk(a.casoId)
@@ -250,18 +253,18 @@ const guardarDatosFicha = async (a: Actuacion, f: DatosFicha) => {
   }
   if (Object.keys(delCaso).length) await caso.update(delCaso)
   const deActuacion: Partial<Actuacion> = {}
-  if (f.peticionIds) {
-    const ids = [...new Set(f.peticionIds.map(Number).filter(Boolean))]
-    if ((await ItemCatalogo.count({ where: { id: ids, catalogo: 'PETICION', grupo: a.etapa } })) !== ids.length) throw new ErrorNegocio('Alguna petición no es de esta etapa')
-    deActuacion.peticionIds = ids
+  if (f.tipoRespuestaId !== undefined) {
+    const id = Number(f.tipoRespuestaId) || null
+    if (id && !(await ItemCatalogo.count({ where: { id, catalogo: 'TIPO_RESPUESTA', grupo: { [Op.or]: [null, a.etapa] } } }))) throw new ErrorNegocio('El tipo de contestación no es de esta etapa')
+    deActuacion.tipoRespuestaId = id
   }
   if (f.loQueSePide !== undefined) deActuacion.loQueSePide = String(f.loQueSePide ?? '').trim().slice(0, 4000) || null
   if (Object.keys(deActuacion).length) await a.update(deActuacion)
-  // Lo que exige la ficha: hechos, derechos y, si la etapa tiene peticiones en el catálogo, la petición
+  // Lo que exige la ficha: hechos, derechos y el tipo de contestación
   const faltan = [
     !caso.resumenHechos?.trim() && 'el resumen de los hechos',
     !(caso.derechosIds.length || caso.derechosInvolucrados?.trim()) && 'los derechos involucrados',
-    !a.peticionIds.length && !a.loQueSePide?.trim() && await ItemCatalogo.count({ where: { catalogo: 'PETICION', grupo: a.etapa, activo: true } }) > 0 && 'la petición al despacho'
+    !a.tipoRespuestaId && !a.loQueSePide?.trim() && 'el tipo de contestación'
   ].filter(Boolean)
   if (faltan.length) throw new ErrorNegocio(`Complete la ficha técnica antes de enviar a revisión: falta ${faltan.join(', ').replace(/, ([^,]*)$/, ' y $1')}`)
 }
@@ -281,6 +284,45 @@ export const enviarARevision = async (d: { actuacionId: number, ficha?: DatosFic
   const revisorId = a.revisorId ?? await revisorDeEquipo(a.equipoId)
   await a.update({ estado: 'EN_REVISION', fechaEnvioRevision: ahora, revisorId })
   return escrito
+}
+
+// =====================================
+// NUEVA CARGA DEL ESCRITO DURANTE LA REVISIÓN (ajustes de la firma, 2026-12-03)
+// Cuando el auxiliar sube la corrección que pidió el revisor (o el revisor ajusta algo en el paquete),
+// queda en la bitácora qué se cargó y se avisa por correo al otro: antes se podía volver a cargar sin
+// que nadie se enterara
+// =====================================
+export const avisarNuevaCarga = async (d: { actuacionId: number, escrito: Escrito, nombres: string[], usuario: { id: number, nombre: string } }) => {
+  if (!['AJUSTE_INTERNO', 'EN_REVISION'].includes(d.escrito.estado)) return
+  const a = await Actuacion.findByPk(d.actuacionId, {
+    attributes: ['id', 'casoId', 'etapa', 'auxiliarId', 'revisorId'],
+    include: [{ model: Caso, attributes: ['numeroInterno'] }, { model: Usuario, as: 'auxiliar', attributes: ['correo', 'nombre'] }, { model: Usuario, as: 'revisor', attributes: ['correo', 'nombre'] }]
+  })
+  if (!a) return
+  const correccion = d.escrito.estado === 'AJUSTE_INTERNO'
+  await HistorialCaso.create({
+    casoId: a.casoId, actuacionId: a.id, seccion: 'CORRECCION', accion: 'CREADO',
+    cambios: [
+      { campo: 'Versión', antes: null, despues: `V${d.escrito.version}` },
+      { campo: correccion ? 'Corrección cargada' : 'Ajuste del revisor', antes: null, despues: d.nombres.join(', ').slice(0, 1000) },
+      ...(correccion && d.escrito.observacionRevision ? [{ campo: 'Lo que pidió el revisor', antes: null, despues: d.escrito.observacionRevision.slice(0, 1000) }] : [])
+    ],
+    usuarioId: d.usuario.id, nombreUsuario: d.usuario.nombre, origen: 'Casos'
+  })
+  // Al revisor si cargó el auxiliar; al auxiliar si cargó el revisor (o el coordinador)
+  const cargoElAuxiliar = d.usuario.id === a.auxiliarId
+  const destino = cargoElAuxiliar ? a.revisor : a.auxiliar
+  // Nunca a quien cargó (el revisor que también es el auxiliar de la actuación, por ejemplo)
+  if (!destino?.correo || (cargoElAuxiliar ? a.revisorId : a.auxiliarId) === d.usuario.id) return
+  const caso = a.caso?.numeroInterno ?? `caso ${a.casoId}`
+  await enviarAvisoInterno({
+    para: [destino.correo],
+    asunto: `[Aviso interno] ${caso} · ${correccion ? 'corrección cargada' : 'el revisor ajustó el escrito'} (V${d.escrito.version})`,
+    titulo: correccion ? 'Corrección cargada' : 'Escrito ajustado por el revisor',
+    texto: `${d.usuario.nombre} cargó en el ${caso} (${NOMBRES_ETAPAS[a.etapa].toLowerCase()}, V${d.escrito.version}):\n${d.nombres.join('\n')}` +
+      (correccion ? `\nEl escrito sigue en ajuste: cuando esté listo, el auxiliar lo envía de nuevo a revisión.` : ''),
+    casoId: a.casoId, actuacionId: a.id, usuarioId: d.usuario.id
+  }).catch(error => console.error('❌ Aviso de nueva carga', error))
 }
 
 export const devolverAlAuxiliar = async (d: { actuacionId: number, observacion: string, usuarioId: number }) => {

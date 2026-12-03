@@ -1,4 +1,5 @@
-import { ItemCatalogo } from '../models'
+import { Op } from 'sequelize'
+import { Actuacion, ItemCatalogo } from '../models'
 import type { TipoCatalogo } from '../models/catalogos'
 
 // =====================================
@@ -138,4 +139,30 @@ export const sembrarCatalogos = async () => {
       catalogo, grupo: i.grupo ?? null, clase: i.clase ?? null, nombre: i.nombre, codigo: i.codigo ?? null, supuesto, orden
     })))
   }
+}
+
+// =====================================
+// TIPO DE CONTESTACIÓN Y PETICIÓN, UN SOLO CAMPO (ajustes de la firma, 2026-12-03)
+// La firma pidió unirlos: queda el tipo de contestación (catálogo TIPO_RESPUESTA), ahora con etapa
+// opcional. Las peticiones activas pasan a ese catálogo con su etapa y se apagan; la actuación que
+// solo tenía petición toma la primera como tipo de contestación. Idempotente: con las peticiones
+// apagadas, no vuelve a hacer nada
+// =====================================
+export const unirPeticionesATipos = async () => {
+  const peticiones = await ItemCatalogo.findAll({ where: { catalogo: 'PETICION', activo: true }, order: [['grupo', 'ASC'], ['orden', 'ASC']] })
+  if (!peticiones.length) return
+  const tipos = await ItemCatalogo.findAll({ where: { catalogo: 'TIPO_RESPUESTA' }, attributes: ['id', 'nombre', 'grupo'] })
+  let orden = (await ItemCatalogo.max<number, ItemCatalogo>('orden', { where: { catalogo: 'TIPO_RESPUESTA' } })) ?? 0
+  const equivalente = new Map<number, number>()
+  for (const p of peticiones) {
+    const igual = tipos.find(t => t.nombre.trim().toLowerCase() === p.nombre.trim().toLowerCase() && (t.grupo ?? null) === (p.grupo ?? null))
+    const tipo = igual ?? await ItemCatalogo.create({ catalogo: 'TIPO_RESPUESTA', grupo: p.grupo, nombre: p.nombre, supuesto: p.supuesto, orden: ++orden })
+    equivalente.set(p.id, tipo.id)
+  }
+  const conPeticion = await Actuacion.findAll({ where: { tipoRespuestaId: null, peticionIds: { [Op.ne]: [] } }, attributes: ['id', 'peticionIds'] })
+  for (const a of conPeticion) {
+    const tipoId = a.peticionIds.map(id => equivalente.get(id)).find(Boolean)
+    if (tipoId) await Actuacion.update({ tipoRespuestaId: tipoId }, { where: { id: a.id }, hooks: false })
+  }
+  await ItemCatalogo.update({ activo: false }, { where: { id: peticiones.map(p => p.id) } })
 }

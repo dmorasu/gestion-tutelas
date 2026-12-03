@@ -64,6 +64,11 @@ function Opciones({ valor, onCambio, opciones }: { valor: string, onCambio: (v: 
 }
 
 export default function FormRegistro({ correoId, sugerencia, juzgados, casoExistente, amplio }: Props) {
+  const juzgadoElegido = (texto: string) => {
+    const nombre = texto.trim()
+    const conocido = juzgados.find(j => j.nombre.toLowerCase() === nombre.toLowerCase())
+    return conocido ? { juzgadoId: conocido.id } : { juzgadoId: null, juzgadoNombre: nombre || null }
+  }
   const router = useRouter()
   const [pendiente, iniciar] = useTransition()
   const [errores, setErrores] = useState<string[]>([])
@@ -77,7 +82,6 @@ export default function FormRegistro({ correoId, sugerencia, juzgados, casoExist
   const [criticidad, setCriticidad] = useState(sugerencia.criticidad ?? "")
   const [vence, setVence] = useState(valorFechaHoraLocal(sugerencia.fechaVencimiento))
   const [conTermino, setConTermino] = useState(false)
-  const [insumos, setInsumos] = useState(false)
   const [partes, setPartes] = useState<Parte[]>([{ tipoDocumento: "CC", numeroDocumento: "", nombre: "" }])
 
   const digitos = radicado.replace(/\D/g, "")
@@ -109,7 +113,8 @@ export default function FormRegistro({ correoId, sugerencia, juzgados, casoExist
       radicadoAlterno: existente && radicadoAlterno !== digitos ? radicadoAlterno : null,
       tipoSolicitud: tipo,
       etapa,
-      juzgadoId: Number(datos.get("juzgadoId")) || null,
+      // Juzgado abierto: si el nombre coincide con uno de la lista va su id; si no, el backend lo crea
+      ...juzgadoElegido(String(datos.get("juzgado") ?? "")),
       calidadEntidad: datos.get("calidadEntidad") ?? "ACCIONADO",
       partes: existente ? [] : partes.filter(p => p.nombre.trim()),
       derechosInvolucrados: datos.get("derechosInvolucrados") || null,
@@ -118,7 +123,6 @@ export default function FormRegistro({ correoId, sugerencia, juzgados, casoExist
       terminoUnidad: terminoValor ? datos.get("terminoUnidad") : null,
       fechaVencimiento: isoDesdeLocal(vence),
       criticidad: criticidad || null,
-      requiereInsumos: insumos,
       origenImpugnacion: etapa === "IMPUGNACION" ? datos.get("origenImpugnacion") : null,
       observaciones: datos.get("observaciones") || null
     }
@@ -267,10 +271,11 @@ export default function FormRegistro({ correoId, sugerencia, juzgados, casoExist
           <div className={clsx("grid gap-4", amplio && "sm:grid-cols-[2fr,1fr]")}>
             <div>
               <label className="etiqueta">Juzgado</label>
-              <select name="juzgadoId" defaultValue={sugerencia.juzgadoId ?? ""} className="campo">
-                <option value="">Sin identificar</option>
-                {juzgados.map(j => <option key={j.id} value={j.id}>{j.nombre}</option>)}
-              </select>
+              <input name="juzgado" list="lista-juzgados" maxLength={200} className="campo" placeholder="Escriba o escoja el juzgado"
+                defaultValue={juzgados.find(j => j.id === sugerencia.juzgadoId)?.nombre ?? ""} />
+              <datalist id="lista-juzgados">
+                {juzgados.map(j => <option key={j.id} value={j.nombre} />)}
+              </datalist>
             </div>
             <div>
               <label className="etiqueta">La entidad es</label>
@@ -306,13 +311,6 @@ export default function FormRegistro({ correoId, sugerencia, juzgados, casoExist
       )}
 
       <Tarjeta numero={existente ? 3 : 4} titulo="Detalles">
-        <label className="flex items-start gap-3 rounded-lg border border-slate-200 px-3 py-2.5 cursor-pointer hover:bg-slate-50">
-          <input type="checkbox" checked={insumos} onChange={e => setInsumos(e.target.checked)} className="mt-0.5" />
-          <span>
-            <span className="block text-xs font-semibold text-slate-700">Se van a necesitar insumos del cliente</span>
-            <span className="block text-[11px] text-slate-500">El ANS queda suspendido hasta que lleguen; el auxiliar los pide desde el caso.</span>
-          </span>
-        </label>
         <div>
           <label className="etiqueta">Observaciones</label>
           <textarea name="observaciones" rows={2} className="campo" />

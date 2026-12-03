@@ -49,7 +49,8 @@ const CAMPOS: Record<string, Record<string, Campo>> = {
     revisorId: { etiqueta: 'Revisor', referencia: nombreUsuario },
     requiereInsumos: { etiqueta: 'Requiere insumos', formato: 'siNo' },
     loQueSePide: { etiqueta: 'Lo que se pide al juez' },
-    tipoRespuestaId: { etiqueta: 'Tipo de respuesta', referencia: nombresItems }
+    tipoRespuestaId: { etiqueta: 'Tipo de contestación', referencia: nombresItems },
+    sentidoGestion: { etiqueta: 'Sentido de la gestión' }
   },
   INSUMO: {
     descripcion: { etiqueta: 'Insumo' },

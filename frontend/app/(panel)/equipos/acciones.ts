@@ -18,7 +18,7 @@ export async function guardarEquipo(id: number, datos: { nombre?: string, etapas
   return enviar(`/catalogos/equipos/${id}`, "PUT", datos)
 }
 
-// equipoId null = sacarlo del equipo
-export async function moverMiembro(usuarioId: number, equipoId: number | null) {
-  return enviar(`/catalogos/equipos/miembro/${usuarioId}`, "PUT", { equipoId })
+// AGREGAR: entra al equipo sin salir del suyo · MOVER: queda solo en este · QUITAR: sale de este equipo
+export async function moverMiembro(usuarioId: number, equipoId: number | null, modo: "AGREGAR" | "MOVER" | "QUITAR") {
+  return enviar(`/catalogos/equipos/miembro/${usuarioId}`, "PUT", { equipoId, modo })
 }

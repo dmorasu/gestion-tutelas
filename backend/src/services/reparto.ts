@@ -12,13 +12,28 @@ import { ROLES, type Etapa } from './constantes'
 
 const ABIERTAS = { [Op.notIn]: ['CERRADA', 'RADICADO', 'APROBADO'] }
 
+// Los de un rol, y si se indican equipos, los que están en alguno de ellos como equipo principal o
+// adicional (una persona puede estar en varios equipos, ajustes de la firma 2026-12-03)
 const usuariosDelRol = (codigo: string, equipoIds?: number[], transaction?: Transaction) =>
   Usuario.findAll({
-    where: { activo: true, ...(equipoIds && { equipoId: equipoIds }) },
-    attributes: ['id', 'nombre', 'capacidadDiaria', 'equipoId'],
+    where: { activo: true, ...(equipoIds && { [Op.or]: [{ equipoId: equipoIds }, { equiposAdicionales: { [Op.overlap]: equipoIds } }] }) },
+    attributes: ['id', 'nombre', 'capacidadDiaria', 'equipoId', 'equiposAdicionales'],
     include: [{ model: Rol, where: { codigo }, attributes: [], through: { attributes: [] } }],
     transaction
   })
+
+// Todos los equipos de una persona: el principal primero
+export const equiposDe = (u: { equipoId: number | null, equiposAdicionales?: number[] | null }) =>
+  [...new Set([u.equipoId, ...(u.equiposAdicionales ?? [])].filter((e): e is number => !!e))]
+
+// El equipo con el que una persona atiende una etapa: el primero de los suyos que la atiende; si
+// ninguno, el principal
+export const equipoParaEtapa = async (u: { equipoId: number | null, equiposAdicionales?: number[] | null }, etapa: Etapa, transaction?: Transaction) => {
+  const suyos = equiposDe(u)
+  if (suyos.length < 2) return suyos[0] ?? null
+  const deEtapa = await equiposDeEtapa(etapa, transaction)
+  return suyos.find(e => deEtapa.includes(e)) ?? suyos[0]
+}
 
 // Conteo por usuario de las actuaciones abiertas y de las recibidas hoy
 const cargas = async (campo: 'auxiliarId' | 'revisorId', ids: number[], transaction?: Transaction) => {
@@ -57,6 +72,7 @@ export const repartir = async (etapa: Etapa, transaction?: Transaction) => {
   let auxiliares = equipos.length ? await usuariosDelRol(ROLES.AUXILIAR, equipos, transaction) : []
   if (!auxiliares.length) auxiliares = await usuariosDelRol(ROLES.AUXILIAR, undefined, transaction)
   const auxiliar = await menosCargado(auxiliares, 'auxiliarId', transaction)
-  const equipoId = auxiliar?.equipoId ?? (equipos.length === 1 ? equipos[0] : null)
+  // El equipo del auxiliar que atiende la etapa (puede estar en varios)
+  const equipoId = (auxiliar && (equiposDe(auxiliar).find(e => equipos.includes(e)) ?? auxiliar.equipoId)) ?? (equipos.length === 1 ? equipos[0] : null)
   return { auxiliarId: auxiliar?.id ?? null, equipoId, revisorId: await revisorDeEquipo(equipoId, transaction) }
 }

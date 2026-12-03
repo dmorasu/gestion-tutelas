@@ -5,18 +5,19 @@ import { Caso, Parte, Actuacion, Juzgado, Usuario, Equipo, SolicitudInsumo, Escr
 import { manejarErroresEntrada } from '../middleware/validacion'
 import { requiereRol, tieneRol } from '../middleware/auth'
 import { registrarAsignacion, recalcularPlazos } from '../services/registroCasos'
-import { revisorDeEquipo } from '../services/reparto'
+import { equipoParaEtapa, equiposDe, revisorDeEquipo } from '../services/reparto'
 import { semaforo } from '../services/plazos'
 import { parametro } from '../services/parametros'
 import { DOCUMENTOS_ENTREGA, DOCUMENTO_DE_ESCRITO, ETAPAS_PROCESO, ROLES, ETAPAS, TIPOS_SOLICITUD, UNIDADES_TERMINO, ESTADOS_ACTUACION, CRITICIDADES, BUZONES, TIPOS_ESCRITO, TIPOS_PETICION, reglaEmergencia } from '../services/constantes'
 import { normalizarRadicado, normalizarRadicadoPqrs, raizProceso } from '../utils/radicado'
+import { instanteBogota, sumarDias } from '../utils/fechaColombia'
 import { dondeRadicado, sugerirRelaciones, relacionesDe, decidirRelacion, relacionarManual, unirCasos, NOMBRES_RELACION } from '../services/relacionesCasos'
 import { TIPOS_RELACION } from '../models/casos'
 import { crearPqrsLigada } from '../services/pqrs'
 import { exigirResponsable, exigirRevisor, exigirQuienPideInsumos, exigirQuienReasigna, responsablesDelRegistro, alcanceActuaciones } from '../services/permisosActuacion'
 import * as flujo from '../services/flujoEscritos'
 import { existePlantilla, generarFicha } from '../services/documentosWord'
-import { INSTANCIAS, SENTIDOS_POR_INSTANCIA, registrarDecision, abrirCumplimiento } from '../services/fallos'
+import { INSTANCIAS, FALLOS_POR_ETAPA, ETAPAS_CONTINUACION, registrarDecision, abrirCumplimiento, continuarProceso } from '../services/fallos'
 import { lineaTiempo } from '../services/lineaTiempo'
 import { filtroPorAtender, asignacionesVencidas } from '../services/buzon/atencion'
 import { envioEnPantalla, borradorLibre, enviarLibre } from '../services/buzon/correosSalida'
@@ -71,8 +72,20 @@ const semaforoDe = (a: Actuacion) => (ENTREGADAS.includes(a.estado) ? 'ENTREGADO
 router.get('/', async (req, res) => {
   try {
     const pagina = Math.max(1, Number(req.query.pagina) || 1)
-    const where: WhereOptions = { estado: req.query.estado ? String(req.query.estado) : ABIERTA }
+    // TODAS: también las cerradas (útil al buscar por fechas)
+    const where: WhereOptions = req.query.estado === 'TODAS' ? {} : { estado: req.query.estado ? String(req.query.estado) : ABIERTA }
     const w = where as Record<string | symbol, unknown>
+    // Ajustes de la firma (2026-12-03): filtro por fechas, de la asignación o del vencimiento, en días de Bogotá
+    const dia = (valor: unknown) => (typeof valor === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(valor) ? valor : null)
+    const desde = dia(req.query.desde)
+    const hasta = dia(req.query.hasta)
+    if (desde || hasta) {
+      const campo = req.query.fecha === 'VENCIMIENTO' ? 'fechaVencimiento' : 'fechaAsignacion'
+      w[campo] = {
+        ...(desde && { [Op.gte]: instanteBogota(desde, '00:00') }),
+        ...(hasta && { [Op.lt]: instanteBogota(sumarDias(hasta, 1), '00:00') })
+      }
+    }
     if (req.query.etapa) w.etapa = String(req.query.etapa)
     if (req.query.criticidad) w.criticidad = String(req.query.criticidad)
     if (req.query.equipoId) w.equipoId = Number(req.query.equipoId)
@@ -257,7 +270,7 @@ router.get('/:id', param('id').isInt(), manejarErroresEntrada, async (req, res) 
     // al abrir el caso: así aparecen los de antes de la regla y los que llegaron después de este
     await sugerirRelaciones(caso.id).catch(error => console.error('❌ Relaciones del caso', error))
     const vinculos = await relacionesDe(caso.id)
-    res.json({ caso: datos, correos, archivos, relacionados, vinculos, tiposRelacion: NOMBRES_RELACION, documentosEntrega: DOCUMENTOS_ENTREGA, documentoDeEscrito: DOCUMENTO_DE_ESCRITO, notas, tiposPeticion: TIPOS_PETICION, pqrsActivo: parametro<boolean>('AMBITO_PQRS_ACTIVO'), motivosCierre: flujo.motivosDeCierre(caso.tipoSolicitud), sentidos: SENTIDOS_POR_INSTANCIA, tiposEscrito: TIPOS_ESCRITO, envio: envioEnPantalla(), redirigeA: destinoDePrueba(), almacen: proveedorAlmacen() })
+    res.json({ caso: datos, correos, archivos, relacionados, vinculos, tiposRelacion: NOMBRES_RELACION, documentosEntrega: DOCUMENTOS_ENTREGA, documentoDeEscrito: DOCUMENTO_DE_ESCRITO, notas, tiposPeticion: TIPOS_PETICION, pqrsActivo: parametro<boolean>('AMBITO_PQRS_ACTIVO'), motivosCierre: flujo.motivosDeCierre(caso.tipoSolicitud), sentidos: FALLOS_POR_ETAPA, sentidosGestion: parametro<string[]>('SENTIDOS_GESTION_DESACATO'), tiposEscrito: TIPOS_ESCRITO, envio: envioEnPantalla(), redirigeA: destinoDePrueba(), almacen: proveedorAlmacen() })
   } catch (error) {
     responderError(res, error)
   }
@@ -361,10 +374,15 @@ router.get('/:id/historial', param('id').isInt(), manejarErroresEntrada, async (
 // =====================================
 const CAMPOS_EDITABLES = [
   'fechaNotificacion', 'terminoValor', 'terminoUnidad', 'fechaVencimientoInformada', 'criticidad',
-  'auxiliarId', 'revisorId', 'equipoId', 'requiereInsumos', 'loQueSePide', 'estado', 'responsableCumplimiento', 'origenImpugnacion', 'tipoRespuestaId'
+  'auxiliarId', 'revisorId', 'equipoId', 'requiereInsumos', 'loQueSePide', 'estado', 'responsableCumplimiento', 'origenImpugnacion', 'tipoRespuestaId',
+  'sentidoGestion'
 ] as const
 const CAMBIAN_PLAZOS = new Set(['fechaNotificacion', 'terminoValor', 'terminoUnidad', 'fechaVencimientoInformada', 'criticidad', 'requiereInsumos'])
 const CAMBIAN_RESPONSABLE = ['auxiliarId', 'revisorId', 'equipoId']
+// Ajustes de la firma (2026-12-03): los datos de la actuación (notificación, término, vencimiento,
+// criticidad, quién impugna) los registra la asistencia administrativa, no el auxiliar jurídico. El
+// estado lo mueve el flujo; a mano, solo el coordinador
+const DATOS_ASISTENCIA = ['fechaNotificacion', 'terminoValor', 'terminoUnidad', 'fechaVencimientoInformada', 'criticidad', 'requiereInsumos', 'origenImpugnacion', 'responsableCumplimiento']
 
 router.patch('/actuaciones/:id',
   param('id').isInt(),
@@ -380,24 +398,37 @@ router.patch('/actuaciones/:id',
       if (!actuacion) throw new ErrorNegocio('La actuación no existe', 404)
       exigirResponsable(req, actuacion)
       const cambios: Record<string, unknown> = Object.fromEntries(CAMPOS_EDITABLES.filter(c => c in req.body).map(c => [c, req.body[c] === '' ? null : req.body[c]]))
+      if (!tieneRol(req, ROLES.COORDINADOR, ROLES.ASISTENTE) && DATOS_ASISTENCIA.some(c => c in cambios)) {
+        throw new ErrorNegocio('Los datos de la actuación los registra la asistencia administrativa', 403)
+      }
+      if ('estado' in cambios && cambios.estado !== actuacion.estado && !tieneRol(req, ROLES.COORDINADOR)) {
+        throw new ErrorNegocio('El estado lo cambia el flujo del escrito; a mano, solo el coordinador', 403)
+      }
+      if ('sentidoGestion' in cambios) {
+        const sentido = cambios.sentidoGestion ? String(cambios.sentidoGestion).trim() : null
+        if (sentido && !parametro<string[]>('SENTIDOS_GESTION_DESACATO').includes(sentido) && sentido !== actuacion.sentidoGestion) throw new ErrorNegocio('Sentido de la gestión no válido')
+        cambios.sentidoGestion = sentido
+      }
       const reasigna = CAMBIAN_RESPONSABLE.filter(c => c in cambios && cambios[c] !== actuacion[c as 'auxiliarId'])
       const auxiliar = reasigna.includes('auxiliarId') && cambios.auxiliarId
-        ? await Usuario.findByPk(Number(cambios.auxiliarId), { attributes: ['id', 'equipoId', 'activo'], include: [{ model: Rol, attributes: ['codigo'], through: { attributes: [] } }] })
+        ? await Usuario.findByPk(Number(cambios.auxiliarId), { attributes: ['id', 'equipoId', 'equiposAdicionales', 'activo'], include: [{ model: Rol, attributes: ['codigo'], through: { attributes: [] } }] })
         : null
       if (reasigna.length) {
         if (cambios.auxiliarId && !(auxiliar?.activo && auxiliar.roles?.some(r => r.codigo === ROLES.AUXILIAR))) throw new ErrorNegocio('Escoja un auxiliar jurídico activo')
-        exigirQuienReasigna(req, actuacion, Object.fromEntries(reasigna.map(c => [c, cambios[c]])), auxiliar?.equipoId)
+        exigirQuienReasigna(req, actuacion, Object.fromEntries(reasigna.map(c => [c, cambios[c]])), auxiliar ? equiposDe(auxiliar) : [])
       } else {
         // Lo que no cambia no se reescribe (el formulario manda todos los campos)
         for (const c of CAMBIAN_RESPONSABLE) delete cambios[c]
       }
       // Nuevo auxiliar sin equipo ni revisor indicados: los de su equipo
+      // Si el nuevo auxiliar está en el equipo de la actuación, se queda en él (puede estar en varios)
       if (auxiliar && !('equipoId' in cambios)) {
-        cambios.equipoId = auxiliar.equipoId
-        if (!('revisorId' in cambios)) cambios.revisorId = await revisorDeEquipo(auxiliar.equipoId)
+        const equipoId = actuacion.equipoId && equiposDe(auxiliar).includes(actuacion.equipoId) ? actuacion.equipoId : await equipoParaEtapa(auxiliar, actuacion.etapa)
+        cambios.equipoId = equipoId
+        if (!('revisorId' in cambios) && equipoId !== actuacion.equipoId) cambios.revisorId = await revisorDeEquipo(equipoId)
       }
       // El tipo de respuesta sale del catálogo (reunión 18-nov)
-      if (cambios.tipoRespuestaId && !(await ItemCatalogo.count({ where: { id: Number(cambios.tipoRespuestaId), catalogo: 'TIPO_RESPUESTA' } }))) throw new ErrorNegocio('Tipo de respuesta no válido')
+      if (cambios.tipoRespuestaId && !(await ItemCatalogo.count({ where: { id: Number(cambios.tipoRespuestaId), catalogo: 'TIPO_RESPUESTA' } }))) throw new ErrorNegocio('Tipo de contestación no válido')
       // La criticidad puesta a mano no la cambia el recálculo
       if ('criticidad' in cambios) cambios.criticidadFuente = 'MANUAL'
       if (cambios.estado === 'CERRADA') cambios.fechaCierre = new Date()
@@ -465,8 +496,9 @@ router.post('/actuaciones/:id/asumir', param('id').isInt(), manejarErroresEntrad
     const auxiliarId = actuacion.auxiliarId ?? req.usuario!.id
     const cambios: Record<string, unknown> = { estado: 'EN_ANALISIS', fechaAsumida: new Date(), auxiliarId }
     if (!actuacion.auxiliarId) {
-      cambios.equipoId = req.usuario!.equipoId ?? null
-      cambios.revisorId = actuacion.revisorId ?? await revisorDeEquipo(req.usuario!.equipoId ?? null)
+      const equipoId = await equipoParaEtapa(req.usuario!, actuacion.etapa)
+      cambios.equipoId = equipoId
+      cambios.revisorId = actuacion.revisorId ?? await revisorDeEquipo(equipoId)
     }
     await actuacion.update(cambios)
     res.json(actuacion)
@@ -548,11 +580,11 @@ router.post('/actuaciones/:id/insumos/recibidos', param('id').isInt(), body('ins
     fecha: fechaOpcional(req.body.fecha), enviarAcuse: !!req.body.enviarAcuse, usuarioId: req.usuario!.id
   })))
 
-// Reunión 23-nov: al enviar a revisión el auxiliar completa la ficha técnica (hechos, derechos y
-// petición al despacho) y la ficha se genera con eso
+// Reunión 23-nov: al enviar a revisión el auxiliar completa la ficha técnica (hechos, derechos y tipo
+// de contestación, que desde el 2026-12-03 es también la petición al despacho) y la ficha se genera con eso
 router.post('/actuaciones/:id/revision', param('id').isInt(),
   body('ficha.resumenHechos').optional({ values: 'null' }).isString().isLength({ max: 4000 }).withMessage('El resumen va hasta 4.000 caracteres'),
-  body('ficha.derechosIds').optional().isArray(), body('ficha.peticionIds').optional().isArray(),
+  body('ficha.derechosIds').optional().isArray(), body('ficha.tipoRespuestaId').optional({ values: 'null' }).isInt(),
   body('ficha.loQueSePide').optional({ values: 'null' }).isString().isLength({ max: 4000 }), manejarErroresEntrada,
   paso('RESPONSABLE', (req, a) => flujo.enviarARevision({ actuacionId: a.id, ficha: req.body.ficha, usuarioId: req.usuario!.id })))
 
@@ -626,6 +658,27 @@ router.patch('/decisiones/:id', requiereRol(ROLES.COORDINADOR), param('id').isIn
     responderError(res, error)
   }
 })
+
+// Ajustes de la firma (2026-12-03): con el fallo, el proceso sigue en el mismo caso y la etapa nueva se
+// reparte. Lo hacen la asistencia, la coordinación o quien trabaja una actuación del caso
+router.post('/:id/continuar', param('id').isInt(), body('etapa').isIn(ETAPAS_CONTINUACION).withMessage('Escoja la etapa a la que pasa el proceso'),
+  body('fechaAsignacion').optional({ values: 'falsy' }).isISO8601(), body('fechaVencimiento').optional({ values: 'falsy' }).isISO8601(),
+  body('criticidad').optional({ values: 'falsy' }).isIn(CRITICIDADES), body('origenImpugnacion').optional({ values: 'falsy' }).isIn(['ACCIONANTE', 'ACCIONADO']),
+  body('nota').optional({ values: 'null' }).isString().isLength({ max: 4000 }), manejarErroresEntrada,
+  async (req, res) => {
+    try {
+      const casoId = Number(req.params.id)
+      if (!tieneRol(req, ROLES.COORDINADOR, ROLES.ASISTENTE) && !(await Actuacion.count({ where: { casoId, ...alcance(req) } }))) {
+        throw new ErrorNegocio('Este caso no está a su cargo', 403)
+      }
+      res.status(201).json(await continuarProceso({
+        casoId, etapa: req.body.etapa, fechaAsignacion: req.body.fechaAsignacion || null, fechaVencimiento: req.body.fechaVencimiento || null,
+        criticidad: req.body.criticidad || null, origenImpugnacion: req.body.origenImpugnacion || null, nota: req.body.nota ?? null, usuario: { id: req.usuario!.id, nombre: req.usuario!.nombre }
+      }))
+    } catch (error) {
+      responderError(res, error)
+    }
+  })
 
 // La entidad pidió el memorial por otro canal: el coordinador abre el cumplimiento sin esperar el correo
 router.post('/decisiones/:id/cumplimiento', requiereRol(ROLES.COORDINADOR), param('id').isInt(), manejarErroresEntrada, async (req, res) => {

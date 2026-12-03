@@ -1,11 +1,11 @@
 import { Op, type Transaction } from 'sequelize'
 import { db } from '../config/db'
-import { Caso, Parte, Actuacion, Correo, Archivo, RadicadoOtroOperador, SolicitudInsumo, Usuario, Decision } from '../models'
+import { Caso, Parte, Actuacion, Correo, Archivo, RadicadoOtroOperador, SolicitudInsumo, Usuario, Decision, Juzgado } from '../models'
 import { ErrorNegocio } from '../utils/errores'
 import { esRadicadoPqrsValido, esRadicadoValido, normalizarSegunTipo } from '../utils/radicado'
 import { asignacionEfectiva, calcularCriticidad, fechaLimiteEntrega, vencimientoTermino } from './plazos'
 import { parametro } from './parametros'
-import { repartir, revisorDeEquipo } from './reparto'
+import { equipoParaEtapa, repartir, revisorDeEquipo } from './reparto'
 import { enviarPlantilla } from './buzon/correosSalida'
 import { archivarAdjuntos } from './expediente'
 import { dondeRadicado, sugerirRelaciones } from './relacionesCasos'
@@ -22,6 +22,9 @@ export type DatosRegistro = {
   tipoSolicitud: TipoSolicitud
   etapa: Etapa
   juzgadoId?: number | null
+  // Ajustes de la firma (2026-12-03): el juzgado se escribe libre al registrar; si no está en el
+  // catálogo, se agrega (el asistente no tiene por qué buscarlo en una lista cerrada)
+  juzgadoNombre?: string | null
   calidadEntidad?: string
   partes?: { rol?: 'ACCIONANTE' | 'VINCULADO' | 'APODERADO', tipoDocumento?: string | null, numeroDocumento?: string | null, nombre: string }[]
   derechosInvolucrados?: string | null
@@ -99,6 +102,14 @@ const fecha = (valor?: string | null) => {
   return d
 }
 
+// El juzgado escrito a mano: el del catálogo con ese nombre (sin importar mayúsculas ni espacios) o uno nuevo
+const juzgadoPorNombre = async (nombre: string | null | undefined, transaction: Transaction) => {
+  const limpio = (nombre ?? '').replace(/\s+/g, ' ').trim().slice(0, 200)
+  if (!limpio) return null
+  const existente = await Juzgado.findOne({ where: { nombre: { [Op.iLike]: limpio.replace(/[%_\\]/g, '\\$&') } }, attributes: ['id'], transaction })
+  return existente?.id ?? (await Juzgado.create({ nombre: limpio }, { transaction })).id
+}
+
 // =====================================
 // REGISTRAR UNA ASIGNACIÓN: crea el caso (si es nuevo) y la actuación de la etapa.
 // La fecha de asignación es la llegada del correo, no la hora en que se registra (protege el ANS).
@@ -135,11 +146,12 @@ export const registrarAsignacion = async (datos: DatosRegistro, usuarioId: numbe
         : caso.radicadosAlternos
       await caso.update({ etapaActual: datos.etapa, estado: 'ABIERTO', fechaCierre: null, motivoCierre: null, deOtroOperador, radicadosAlternos }, { transaction })
     } else {
+      const juzgadoId = datos.juzgadoId ?? await juzgadoPorNombre(datos.juzgadoNombre, transaction)
       caso = await Caso.create({
         radicado,
         numeroInterno: await siguienteNumeroInterno(transaction),
         tipoSolicitud: datos.tipoSolicitud,
-        juzgadoId: datos.juzgadoId ?? null,
+        juzgadoId,
         calidadEntidad: datos.calidadEntidad ?? 'ACCIONADO',
         etapaInicial: datos.etapa,
         etapaActual: datos.etapa,
@@ -160,9 +172,10 @@ export const registrarAsignacion = async (datos: DatosRegistro, usuarioId: numbe
     // eligió el auxiliar, el revisor y el equipo salen de ese auxiliar
     let reparto: { auxiliarId: number | null, revisorId: number | null, equipoId: number | null } = { auxiliarId: null, revisorId: null, equipoId: null }
     if (datos.auxiliarId) {
-      const elegido = await Usuario.findByPk(datos.auxiliarId, { attributes: ['id', 'equipoId'], transaction })
+      const elegido = await Usuario.findByPk(datos.auxiliarId, { attributes: ['id', 'equipoId', 'equiposAdicionales'], transaction })
       if (!elegido) throw new ErrorNegocio('El auxiliar no existe')
-      reparto = { auxiliarId: elegido.id, equipoId: elegido.equipoId, revisorId: await revisorDeEquipo(elegido.equipoId, transaction) }
+      const equipoId = await equipoParaEtapa(elegido, datos.etapa, transaction)
+      reparto = { auxiliarId: elegido.id, equipoId, revisorId: await revisorDeEquipo(equipoId, transaction) }
     } else if (parametro<boolean>('REPARTO_AUTOMATICO')) {
       reparto = await repartir(datos.etapa, transaction)
     }

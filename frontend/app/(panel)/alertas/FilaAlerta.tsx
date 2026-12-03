@@ -10,6 +10,8 @@ export type AlertaFila = {
   id: number, tipo: string, mensaje: string, estado: string, fechaDeteccion: string, fechaLimiteEmision: string | null, fechaEmision: string | null,
   motivoDescarte: string | null, caso: { id: number, numeroInterno: string | null, radicado: string }, usuario: { nombre: string } | null,
   vecesEnviada: number, ultimoEnvio: string | null, corte: { id: number, hora: string, automatico: boolean } | null
+  // Las internas (parámetro ALERTAS_INTERNAS) van a la firma; las demás, al cliente en los cortes
+  interna?: boolean
 }
 
 export default function FilaAlerta({ a, nombre, puedeEmitir }: { a: AlertaFila, nombre: string, puedeEmitir: boolean }) {
@@ -30,7 +32,9 @@ export default function FilaAlerta({ a, nombre, puedeEmitir }: { a: AlertaFila, 
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0">
           <p className="text-sm font-semibold text-slate-800">
-            {nombre} · <Link href={`/casos/${a.caso.id}`} className="enlace">{a.caso.numeroInterno ?? radicado(a.caso.radicado)}</Link>
+            {nombre}
+            <span className={a.interna ? "ml-2 chip border-slate-300 bg-slate-100 text-slate-700" : "ml-2 chip border-slate-200 bg-white text-slate-500"}>{a.interna ? "Interna" : "Al cliente"}</span>
+            {" "}· <Link href={`/casos/${a.caso.id}`} className="enlace">{a.caso.numeroInterno ?? radicado(a.caso.radicado)}</Link>
           </p>
           <p className="text-sm text-slate-600">{a.mensaje}</p>
           <p className="mt-1 text-xs text-slate-500">

@@ -289,6 +289,11 @@ export class Actuacion extends Model {
   @Column(DataType.STRING(15))
   declare origenImpugnacion: 'ACCIONANTE' | 'ACCIONADO' | null
 
+  // Desacato (ajustes de la firma, 2026-12-03): qué gestión se atiende (requerimiento, apertura del
+  // incidente, pruebas, sanción…). Lista en el parámetro SENTIDOS_GESTION_DESACATO
+  @Column(DataType.STRING(120))
+  declare sentidoGestion: string | null
+
   @Column(DataType.DATE)
   declare fechaImpugnacion: Date | null
 

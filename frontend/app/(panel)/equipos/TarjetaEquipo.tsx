@@ -8,7 +8,8 @@ import { guardarEquipo, moverMiembro } from "./acciones"
 import { ETAPAS } from "@/src/lib/formato"
 import Avatar from "@/components/ui/Avatar"
 
-export type Persona = { id: number, nombre: string, rol: "REVISOR" | "AUXILIAR", equipoId: number | null, equipo: string | null }
+// equipos: el principal y los adicionales (una persona puede apoyar a otros equipos sin salir del suyo)
+export type Persona = { id: number, nombre: string, rol: "REVISOR" | "AUXILIAR", equipoId: number | null, equipos: number[], equipo: string | null }
 type Props = { equipo: { id: number, nombre: string, etapas: string[], activo: boolean }, miembros: Persona[], otros: Persona[] }
 
 // La nulidad no es de ningún equipo: se reparte entre todos los auxiliares hasta que se clasifica
@@ -72,9 +73,9 @@ export default function TarjetaEquipo({ equipo, miembros, otros }: Props) {
                 <Avatar nombre={m.nombre} tamano="sm" />
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-xs font-medium text-slate-700">{m.nombre}</p>
-                  <p className="text-[11px] text-slate-400">{m.rol === "REVISOR" ? "Revisor" : "Auxiliar jurídico"}</p>
+                  <p className="text-[11px] text-slate-400">{m.rol === "REVISOR" ? "Revisor" : "Auxiliar jurídico"}{m.equipoId !== equipo.id && m.equipo ? ` · de ${m.equipo}, apoya aquí` : ""}</p>
                 </div>
-                <button disabled={pendiente} onClick={() => ejecutar(() => moverMiembro(m.id, null), `${m.nombre} salió del equipo`)}
+                <button disabled={pendiente} onClick={() => ejecutar(() => moverMiembro(m.id, equipo.id, "QUITAR"), `${m.nombre} salió del equipo`)}
                   className="boton-icono-peligro" title="Quitar del equipo" aria-label={`Quitar a ${m.nombre}`}>
                   <UserMinus size={15} />
                 </button>
@@ -89,10 +90,16 @@ export default function TarjetaEquipo({ equipo, miembros, otros }: Props) {
                   <option key={p.id} value={p.id}>{p.nombre} · {p.rol === "REVISOR" ? "Revisor" : "Auxiliar"}{p.equipo ? ` (hoy en ${p.equipo})` : ""}</option>
                 ))}
               </select>
-              <button disabled={!agregar || pendiente} className="boton-secundario h-9 px-3" aria-label="Agregar"
-                onClick={() => ejecutar(async () => { const r = await moverMiembro(Number(agregar), equipo.id); setAgregar(""); return r }, "Persona agregada")}>
-                <Plus size={15} />
+              <button disabled={!agregar || pendiente} className="boton-secundario h-9 px-3" title="Agregar sin quitarlo de su equipo"
+                onClick={() => ejecutar(async () => { const r = await moverMiembro(Number(agregar), equipo.id, "AGREGAR"); setAgregar(""); return r }, "Persona agregada")}>
+                <Plus size={15} />Agregar
               </button>
+              {!!otros.find(p => p.id === Number(agregar))?.equipoId && (
+                <button disabled={pendiente} className="boton-secundario h-9 px-3" title="Sale de los otros equipos y queda solo en este"
+                  onClick={() => ejecutar(async () => { const r = await moverMiembro(Number(agregar), equipo.id, "MOVER"); setAgregar(""); return r }, "Persona movida")}>
+                  Mover
+                </button>
+              )}
             </div>
           )}
         </div>

@@ -9,7 +9,7 @@ import { alcanceActuaciones } from '../services/permisosActuacion'
 import { tableroDiario, calcularAns } from '../services/indicadores'
 import { cierreDelDia } from '../services/cierreDia'
 import { productividadDelDia, tiemposDelPeriodo } from '../services/tiempos'
-import { detectarAlertas, emitirAlerta, descartarAlerta, reenviarAlerta, enviarCorte, reenviarCorte, proximoCorte, NOMBRES_ALERTA } from '../services/alertas'
+import { esInterna, detectarAlertas, emitirAlerta, descartarAlerta, reenviarAlerta, enviarCorte, reenviarCorte, proximoCorte, NOMBRES_ALERTA } from '../services/alertas'
 import { parametro } from '../services/parametros'
 import { generarInforme, periodoAnterior } from '../services/informes'
 import { cargarArchivoMaestro } from '../services/archivoMaestro'
@@ -88,7 +88,8 @@ router.get('/alertas', supervisan, async (req, res) => {
       order: [['fechaDeteccion', estado === 'PENDIENTE' ? 'ASC' : 'DESC']],
       limit: 300
     })
-    res.json({ alertas, nombres: NOMBRES_ALERTA })
+    // Si es interna (equipo de la firma) o va al cliente, según el parámetro ALERTAS_INTERNAS
+    res.json({ alertas: alertas.map(a => ({ ...a.toJSON(), interna: esInterna(a.tipo) })), nombres: NOMBRES_ALERTA })
   } catch (error) {
     responderError(res, error)
   }

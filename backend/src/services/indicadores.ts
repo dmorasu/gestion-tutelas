@@ -6,6 +6,7 @@ import { enBogota, instanteBogota, sumarDias, textoFechaHora } from '../utils/fe
 import { contarDiasHabiles, esDiaHabil, sumarDiasHabiles } from '../utils/diasHabiles'
 import { ESTADOS_ACTUACION, ETAPAS } from './constantes'
 import { medirEquipoMinimo } from './asistencia'
+import { esInterna } from './alertas'
 
 // =====================================
 // INDICADORES (ANS) Y TABLERO DIARIO
@@ -145,7 +146,9 @@ export const calcularAns = async (desde: string, hasta: string): Promise<Indicad
   const ans07 = armar('ANS-07', 'Solicitud oportuna de insumos', 'Dentro del día hábil siguiente a la asignación', 'MIN', cumplen07, primeras.size, malos07)
 
   // ANS-08: alertas emitidas a tiempo (las pendientes cuyo plazo ya pasó cuentan como incumplidas)
-  const alertas = await Alerta.findAll({ where: { fechaDeteccion: enPeriodo, estado: { [Op.ne]: 'DESCARTADA' } }, include: [{ model: Caso, attributes: ['id', 'numeroInterno', 'radicado'] }] })
+  // Solo las del cliente: las internas (ALERTAS_INTERNAS) son avisos del equipo de la firma
+  const alertas = (await Alerta.findAll({ where: { fechaDeteccion: enPeriodo, estado: { [Op.ne]: 'DESCARTADA' } }, include: [{ model: Caso, attributes: ['id', 'numeroInterno', 'radicado'] }] }))
+    .filter(x => !esInterna(x.tipo))
   const medibles = alertas.filter(x => x.fechaEmision || (x.fechaLimiteEmision && x.fechaLimiteEmision < ahora))
   const malos08 = medibles.filter(x => !x.fechaEmision || (x.fechaLimiteEmision && x.fechaEmision > x.fechaLimiteEmision))
   const ans08 = armar('ANS-08', 'Alertas tempranas', 'El mismo día hábil del conocimiento o el siguiente si ocurre después del corte', 'MIN',

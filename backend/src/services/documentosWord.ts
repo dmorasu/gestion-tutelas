@@ -36,8 +36,10 @@ export const llenarWord = async (plantilla: string, valores: Record<string, stri
   const zip = await JSZip.loadAsync(await fs.readFile(path.join(CARPETA, `${plantilla}.docx`)))
   const documento = zip.file('word/document.xml')
   if (!documento) throw new Error(`La plantilla ${plantilla} no es un Word válido`)
-  // Un marcador sin valor queda vacío: mejor un campo en blanco que "{clave}" en el escrito
-  const xml = (await documento.async('string')).replace(/\{(\w+)\}/g, (_, clave: string) => valorXml(valores[clave] ?? ''))
+  // Un marcador sin valor queda vacío: mejor un campo en blanco que "{clave}" en el escrito. Las casillas
+  // de Word ({chkv_X}) toman su estado del símbolo de la misma casilla ({chk_X})
+  const xml = (await documento.async('string')).replace(/\{(\w+)\}/g, (_, clave: string) =>
+    clave.startsWith('chkv_') ? (valores[`chk_${clave.slice(5)}`] === MARCADO ? '1' : '0') : valorXml(valores[clave] ?? ''))
   zip.file('word/document.xml', xml)
   return zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' })
 }
@@ -72,17 +74,61 @@ const accionantesDe = (caso: Caso) => (caso.partes ?? []).filter(p => p.rol === 
 export const versionDeClase = async (escrito: Escrito) =>
   Escrito.count({ where: { actuacionId: escrito.actuacionId, clase: escrito.clase, version: { [Op.lte]: escrito.version } } })
 
-// Derechos y petición del caso en texto, como van en la ficha y en los escritos
+// El fallo que se cumple: el último de la instancia más alta del caso (o el último de la instancia pedida)
+const falloDelCaso = async (casoId: number, instancia?: 'PRIMERA' | 'SEGUNDA') => {
+  const actuaciones = await Actuacion.findAll({ where: { casoId }, attributes: ['id'] })
+  const fallos = await Decision.findAll({ where: { actuacionId: actuaciones.map(x => x.id), instancia: instancia ?? ['PRIMERA', 'SEGUNDA'] }, order: [['createdAt', 'DESC']] })
+  return fallos.find(f => f.instancia === 'SEGUNDA') ?? fallos[0] ?? null
+}
+
+// Derechos y petición del caso en texto, como van en la ficha y en los escritos. Ajustes de la firma
+// (2026-12-03): la petición al despacho es el tipo de contestación, con la precisión que se escriba
 const derechosYPeticion = async (a: Actuacion) => {
   const caso = a.caso!
-  const [derechos, peticiones] = await Promise.all([
+  const [derechos, tipo, peticiones] = await Promise.all([
     caso.derechosIds.length ? ItemCatalogo.findAll({ where: { id: caso.derechosIds }, attributes: ['nombre'], order: [['orden', 'ASC']] }) : [],
-    a.peticionIds.length ? ItemCatalogo.findAll({ where: { id: a.peticionIds }, attributes: ['nombre'], order: [['orden', 'ASC']] }) : []
+    a.tipoRespuestaId ? ItemCatalogo.findByPk(a.tipoRespuestaId, { attributes: ['nombre'] }) : null,
+    // Las actuaciones de antes del cambio pueden tener solo peticiones
+    !a.tipoRespuestaId && a.peticionIds.length ? ItemCatalogo.findAll({ where: { id: a.peticionIds }, attributes: ['nombre'], order: [['orden', 'ASC']] }) : []
   ])
   return {
     derechos: derechos.length ? derechos.map(x => x.nombre).join(', ') : caso.derechosInvolucrados ?? '',
-    peticion: [...peticiones.map(x => x.nombre), a.loQueSePide?.trim()].filter(Boolean).join('\n')
+    tipoRespuesta: tipo?.nombre ?? peticiones.map(x => x.nombre).join('\n'),
+    peticion: [tipo?.nombre, ...peticiones.map(x => x.nombre), a.loQueSePide?.trim()].filter(Boolean).join('\n')
   }
+}
+
+// El título de la fila del tipo de contestación cambia con la etapa (ajustes de la firma, 2026-12-03)
+const TITULO_TIPO: Partial<Record<string, string>> = {
+  ACCION: 'TIPO DE CONTESTACIÓN', IMPUGNACION: 'SENTIDO DE LA IMPUGNACIÓN', DESACATO: 'SENTIDO DE LA GESTIÓN'
+}
+
+const NOMBRES_SENTIDO: Record<string, string> = {
+  CONCEDE: 'concede', CONCEDE_PARCIAL: 'concede parcialmente', NIEGA: 'niega', IMPROCEDENTE: 'improcedente', HECHO_SUPERADO: 'hecho superado',
+  FAVORABLE: 'favorable', DESFAVORABLE: 'desfavorable', CONFIRMA: 'confirma', REVOCA: 'revoca', REVOCA_NIEGA: 'revoca y niega',
+  REVOCA_AMPARA: 'revoca y ampara', MODIFICA: 'modifica'
+}
+const textoFallo = (f: Decision) => {
+  const resultado = f.favorable === null ? '' : f.favorable ? 'favorable' : 'desfavorable'
+  const sentido = NOMBRES_SENTIDO[f.sentido] ?? f.sentido.toLowerCase()
+  return `${f.instancia === 'SEGUNDA' ? 'Segunda' : 'Primera'} instancia: ${sentido === resultado ? resultado : [sentido, resultado].filter(Boolean).join(', ')}`
+}
+
+// Lo que va en la fila del tipo de contestación. En impugnación, el sentido del fallo que se impugna y
+// quién impugna; en desacato, la gestión y el fallo que se cumple. Después, el tipo escogido
+const sentidoDeLaEtapa = async (a: Actuacion, tipo: string) => {
+  const lineas: string[] = []
+  if (a.etapa === 'IMPUGNACION') {
+    const primera = await falloDelCaso(a.casoId, 'PRIMERA')
+    if (primera) lineas.push(`Fallo impugnado (${textoFallo(primera).charAt(0).toLowerCase()}${textoFallo(primera).slice(1)})`)
+    lineas.push(a.origenImpugnacion === 'ACCIONANTE' ? 'Impugna el accionante: se descorre' : 'Impugna la entidad')
+  }
+  if (a.etapa === 'DESACATO') {
+    if (a.sentidoGestion) lineas.push(a.sentidoGestion)
+    const fallo = await falloDelCaso(a.casoId)
+    if (fallo) lineas.push(`Fallo que se cumple: ${textoFallo(fallo).charAt(0).toLowerCase()}${textoFallo(fallo).slice(1)}`)
+  }
+  return [...lineas, tipo].filter(Boolean).join('\n')
 }
 
 // =====================================
@@ -97,10 +143,9 @@ export const generarFicha = async (d: { actuacionId: number, escritoId?: number 
   const escrito = d.escritoId
     ? await Escrito.findByPk(d.escritoId)
     : await Escrito.findOne({ where: { actuacionId: a.id }, order: [['version', 'DESC']] })
-  const [{ derechos, peticion }, tipoRespuesta] = await Promise.all([
-    derechosYPeticion(a),
-    a.tipoRespuestaId ? ItemCatalogo.findByPk(a.tipoRespuestaId, { attributes: ['nombre'] }) : null
-  ])
+  const { derechos, tipoRespuesta, peticion } = await derechosYPeticion(a)
+  // El tipo escogido y, si se escribió, la precisión de lo que se pide (antes, "Petición al despacho")
+  const tipo = [tipoRespuesta, a.loQueSePide?.trim()].filter(Boolean).join('\n')
   const ahora = fechaYHora(new Date())
   const vence = fechaYHora(a.fechaVencimiento)
   const entregadoEl = d.fechaEntrega ?? escrito?.fechaEntregaEntidad ?? null
@@ -119,7 +164,8 @@ export const generarFicha = async (d: { actuacionId: number, escritoId?: number 
     chk_CONTESTACION: casilla(a.etapa === 'ACCION'), chk_IMPUGNACION: casilla(a.etapa === 'IMPUGNACION'), chk_CUMPLIMIENTO: casilla(a.etapa === 'CUMPLIMIENTO'),
     chk_REQUERIMIENTO_PREVIO: casilla(a.etapa === 'REQUERIMIENTO_PREVIO'), chk_DESACATO: casilla(a.etapa === 'DESACATO'),
     derechos,
-    tipoRespuesta: escrito?.clase === 'EMERGENCIA' ? 'Escrito de emergencia' : escrito?.clase === 'ALCANCE' ? `${reglaEmergencia(caso.tipoSolicitud, a.etapa)?.alcance ?? 'Alcance'}${tipoRespuesta ? ` · ${tipoRespuesta.nombre}` : ''}` : tipoRespuesta?.nombre ?? '',
+    tituloTipo: TITULO_TIPO[a.etapa] ?? 'TIPO DE RESPUESTA',
+    tipoRespuesta: await sentidoDeLaEtapa(a, escrito?.clase === 'EMERGENCIA' ? 'Escrito de emergencia' : escrito?.clase === 'ALCANCE' ? `${reglaEmergencia(caso.tipoSolicitud, a.etapa)?.alcance ?? 'Alcance'}${tipo ? ` · ${tipo}` : ''}` : tipo),
     hechos: caso.resumenHechos ?? '',
     peticion,
     fechaVencimiento: vence.fecha, horaVencimiento: vence.hora, tiempoRestante: tiempoRestante(a.fechaVencimiento),
@@ -183,12 +229,7 @@ const fechaLarga = (dia: string) => {
 // Lo que la app no sabe queda a la vista para que el auxiliar lo complete en el Word
 const completar = (que: string) => `[completar: ${que}]`
 
-// El fallo que se cumple: el último de la instancia más alta del caso
-const falloDelCaso = async (casoId: number) => {
-  const actuaciones = await Actuacion.findAll({ where: { casoId }, attributes: ['id'] })
-  const fallos = await Decision.findAll({ where: { actuacionId: actuaciones.map(x => x.id), instancia: ['PRIMERA', 'SEGUNDA'] }, order: [['createdAt', 'DESC']] })
-  return fallos.find(f => f.instancia === 'SEGUNDA') ?? fallos[0] ?? null
-}
+
 
 const valoresEscrito = async (a: Actuacion): Promise<Record<string, string>> => {
   const caso = a.caso!

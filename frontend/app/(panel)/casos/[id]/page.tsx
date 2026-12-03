@@ -33,7 +33,8 @@ type Detalle = {
   correos: CorreoCaso[]
   archivos: (ArchivoCaso & DocumentoCaso)[]
   motivosCierre: string[]
-  sentidos: Record<string, string[]>
+  sentidos: Record<string, Record<string, string[]>>
+  sentidosGestion: string[]
   relacionados: CasoRelacionado[]
   vinculos: Vinculo[]
   documentosEntrega: Record<string, string>
@@ -45,7 +46,7 @@ type Detalle = {
   redirigeA: string | null
   almacen: string
 }
-type Usuario = { id: number, nombre: string, activo: boolean, equipoId: number | null, roles: { codigo: string }[] }
+type Usuario = { id: number, nombre: string, activo: boolean, equipoId: number | null, equiposAdicionales?: number[], roles: { codigo: string }[] }
 
 type Pestana = "actuacion" | "informacion" | "documentos" | "correos" | "historial"
 
@@ -56,25 +57,26 @@ export default async function CasoPage({ params, searchParams }: { params: Promi
   const gestiona = tieneRol(sesion.roles, ["ASISTENTE", "COORDINADOR"])
   const coordina = tieneRol(sesion.roles, ["COORDINADOR"])
   const tab = (["actuacion", "informacion", "documentos", "correos", "historial"].includes(filtros.tab ?? "") ? filtros.tab : "actuacion") as Pestana
-  const [{ caso, correos, archivos, motivosCierre, sentidos, relacionados, vinculos, tiposRelacion, notas, tiposPeticion, envio, redirigeA, almacen, documentosEntrega, documentoDeEscrito }, historial, usuarios, derechos, tiposRespuesta, matriz, peticiones] = await Promise.all([
+  const [{ caso, correos, archivos, motivosCierre, sentidos, sentidosGestion, relacionados, vinculos, tiposRelacion, notas, tiposPeticion, envio, redirigeA, almacen, documentosEntrega, documentoDeEscrito }, historial, usuarios, derechos, tiposRespuesta, matriz] = await Promise.all([
     obtener<Detalle>(`/casos/${id}`),
     tab === "historial" ? obtener<EventoCaso[]>(`/casos/${id}/historial`).catch(() => null) : Promise.resolve(null),
     obtener<Usuario[]>("/catalogos/usuarios"),
     // Catálogos (reunión 18-nov), con los apagados para mostrar lo que ya estaba elegido
     obtener<{ id: number, nombre: string, activo: boolean }[]>("/catalogos/items?catalogo=DERECHO&todos=1"),
-    obtener<{ id: number, nombre: string, activo: boolean }[]>("/catalogos/items?catalogo=TIPO_RESPUESTA&todos=1"),
-    obtener<ItemMatriz[]>("/catalogos/items?catalogo=INSUMO"),
-    // Reunión 23-nov: peticiones al despacho por etapa, para la ficha técnica
-    obtener<{ id: number, nombre: string, activo: boolean, grupo: string | null }[]>("/catalogos/items?catalogo=PETICION&todos=1")
+    obtener<{ id: number, nombre: string, activo: boolean, grupo: string | null }[]>("/catalogos/items?catalogo=TIPO_RESPUESTA&todos=1"),
+    obtener<ItemMatriz[]>("/catalogos/items?catalogo=INSUMO")
   ])
   const esRevisor = tieneRol(sesion.roles, ["REVISOR"])
   // Mismas reglas que el backend (services/permisosActuacion): el botón solo aparece si el paso se puede
-  const revisa = (a: ActuacionDetalle) => coordina || (esRevisor && (a.revisorId === sesion.id || (!!a.equipo && a.equipo.id === sesion.equipoId)))
+  // Una persona puede estar en varios equipos (sesion.equipos: el principal y los adicionales)
+  const deMiEquipo = (a: ActuacionDetalle) => !!a.equipo && sesion.equipos.includes(a.equipo.id)
+  const revisa = (a: ActuacionDetalle) => coordina || (esRevisor && (a.revisorId === sesion.id || deMiEquipo(a)))
   const trabaja = (a: ActuacionDetalle) => gestiona || a.auxiliarId === sesion.id || revisa(a)
   // Insumos: solo el auxiliar de la actuación o su revisor (como en services/permisosActuacion)
-  const pideInsumos = (a: ActuacionDetalle) => a.auxiliarId === sesion.id || (esRevisor && (a.revisorId === sesion.id || (!!a.equipo && a.equipo.id === sesion.equipoId)))
+  const pideInsumos = (a: ActuacionDetalle) => a.auxiliarId === sesion.id || (esRevisor && (a.revisorId === sesion.id || deMiEquipo(a)))
   // Reasignar (como services/permisosActuacion): el coordinador, todo; el revisor, entre los auxiliares de su equipo
-  const reasigna = (a: ActuacionDetalle) => coordina ? "TODO" as const : esRevisor && !!sesion.equipoId && a.equipo?.id === sesion.equipoId ? "EQUIPO" as const : null
+  const reasigna = (a: ActuacionDetalle) => coordina ? "TODO" as const : esRevisor && deMiEquipo(a) ? "EQUIPO" as const : null
+  const enEquipo = (u: Usuario, equipoId: number) => u.equipoId === equipoId || (u.equiposAdicionales ?? []).includes(equipoId)
   const delRol = (codigo: string): Responsable[] => usuarios.filter(u => u.activo && u.roles.some(r => r.codigo === codigo)).map(u => ({ id: u.id, nombre: u.nombre }))
 
   // La actuación que se mira: la elegida o la abierta más reciente
@@ -198,23 +200,26 @@ export default async function CasoPage({ params, searchParams }: { params: Promi
               coordina={coordina}
               usuarioId={sesion.id}
               reasigna={reasigna(actual)}
-              auxiliares={reasigna(actual) === "EQUIPO" ? usuarios.filter(u => u.activo && u.equipoId === sesion.equipoId && u.roles.some(r => r.codigo === "AUXILIAR")).map(u => ({ id: u.id, nombre: u.nombre })) : delRol("AUXILIAR")}
+              auxiliares={reasigna(actual) === "EQUIPO" && actual.equipo ? usuarios.filter(u => u.activo && enEquipo(u, actual.equipo!.id) && u.roles.some(r => r.codigo === "AUXILIAR")).map(u => ({ id: u.id, nombre: u.nombre })) : delRol("AUXILIAR")}
               revisores={delRol("REVISOR")}
               archivos={archivos.filter(x => x.actuacionId === actual.id)}
               puedeTrabajar={trabaja(actual)}
               puedeRevisar={revisa(actual)}
               puedePedirInsumos={pideInsumos(actual)}
-              tiposRespuesta={tiposRespuesta}
+              // Tipos de contestación de todas las etapas (grupo vacío) y los de esta etapa
+              tiposRespuesta={tiposRespuesta.filter(t => !t.grupo || t.grupo === actual.etapa)}
               matriz={matriz}
               documentosEntrega={documentosEntrega}
               documentoDeEscrito={documentoDeEscrito}
               puedeCerrar={gestiona || revisa(actual)}
               motivosCierre={motivosCierre}
               sentidos={sentidos}
+              sentidosGestion={sentidosGestion}
+              decisionesCaso={actuaciones.filter(x => x.id !== actual.id).flatMap(x => (x.decisiones ?? []).map(d => ({ ...d, etapa: x.etapa })))}
+              etapasAbiertas={abiertas.map(x => x.etapa)}
               porDerechoPeticion={caso.porDerechoPeticion}
               caso={{ resumenHechos: caso.resumenHechos, derechosIds: caso.derechosIds }}
               derechos={derechos}
-              peticiones={peticiones.filter(p => p.grupo === actual.etapa)}
               puedeRadicar={gestiona}
             />
           )}

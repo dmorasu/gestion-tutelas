@@ -3,6 +3,7 @@ import { Op, type WhereOptions } from 'sequelize'
 import { tieneRol } from '../middleware/auth'
 import { ROLES } from './constantes'
 import { ErrorNegocio } from '../utils/errores'
+import { equiposDe } from './reparto'
 
 type Responsables = { auxiliarId: number | null, revisorId: number | null, equipoId: number | null }
 
@@ -12,8 +13,9 @@ type Responsables = { auxiliarId: number | null, revisorId: number | null, equip
 // Entregar y devolver al auxiliar: revisor o coordinador.
 // =====================================
 
+// Los equipos del revisor cuentan todos (principal y adicionales)
 const esRevisorDe = (req: Request, a: Responsables) =>
-  tieneRol(req, ROLES.REVISOR) && (a.revisorId === req.usuario!.id || (!!a.equipoId && a.equipoId === req.usuario!.equipoId))
+  tieneRol(req, ROLES.REVISOR) && (a.revisorId === req.usuario!.id || (!!a.equipoId && equiposDe(req.usuario!).includes(a.equipoId)))
 
 // Lo que ve cada perfil en tableros y listados: coordinación y asistencia, todo; el revisor, lo de
 // su equipo y lo que revisa (seguimiento de las personas a cargo); el auxiliar, lo suyo
@@ -23,7 +25,8 @@ export const alcanceActuaciones = (req: Request): WhereOptions => {
   const condiciones: WhereOptions[] = [{ auxiliarId: id }]
   if (tieneRol(req, ROLES.REVISOR)) {
     condiciones.push({ revisorId: id })
-    if (req.usuario!.equipoId) condiciones.push({ equipoId: req.usuario!.equipoId })
+    const equipos = equiposDe(req.usuario!)
+    if (equipos.length) condiciones.push({ equipoId: equipos })
   }
   return { [Op.or]: condiciones }
 }
@@ -42,12 +45,14 @@ export const exigirQuienPideInsumos = (req: Request, a: Responsables) => {
 // Reasignar (reunión 18-nov): el reparto es automático; el coordinador cambia cualquier responsable
 // y el revisor mueve la actuación entre los auxiliares de su propio equipo, sin cambiar de equipo ni
 // de revisor (eso ya es redistribuir entre equipos, que es del coordinador)
-export const exigirQuienReasigna = (req: Request, a: Responsables, cambios: { auxiliarId?: unknown, revisorId?: unknown, equipoId?: unknown }, equipoDelNuevo: number | null | undefined) => {
+// equiposDelNuevo: todos los equipos del auxiliar al que se pasa
+export const exigirQuienReasigna = (req: Request, a: Responsables, cambios: { auxiliarId?: unknown, revisorId?: unknown, equipoId?: unknown }, equiposDelNuevo: number[]) => {
   if (tieneRol(req, ROLES.COORDINADOR)) return
   if (!esRevisorDe(req, a)) throw new ErrorNegocio('Reasignan el coordinador o el revisor del equipo', 403)
   if ('revisorId' in cambios || 'equipoId' in cambios) throw new ErrorNegocio('Cambiar el revisor o el equipo es del coordinador', 403)
   if (!cambios.auxiliarId) throw new ErrorNegocio('Indique el auxiliar')
-  if (!req.usuario!.equipoId || equipoDelNuevo !== req.usuario!.equipoId) throw new ErrorNegocio('El revisor reasigna solo entre los auxiliares de su equipo', 403)
+  // La actuación sigue en su equipo: el nuevo auxiliar tiene que estar en él
+  if (!a.equipoId || !equiposDe(req.usuario!).includes(a.equipoId) || !equiposDelNuevo.includes(a.equipoId)) throw new ErrorNegocio('El revisor reasigna solo entre los auxiliares de su equipo', 403)
 }
 
 // Al registrar, el reparto es automático. Solo el coordinador puede escoger a mano el auxiliar o el

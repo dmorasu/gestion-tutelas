@@ -16,8 +16,10 @@ export type FilaAcciones = {
 
 // Acciones rápidas de una fila del tablero de casos: ver, editar lo básico y eliminar lo registrado por error
 // reasigna: TODO (coordinador: auxiliar y revisor) o EQUIPO (revisor: solo el auxiliar, entre los de su equipo)
-export default function AccionesFila({ a, puedeEditar, reasigna, puedeEliminar, auxiliares, revisores }: {
-  a: FilaAcciones, puedeEditar: boolean, reasigna: "TODO" | "EQUIPO" | null, puedeEliminar: boolean, auxiliares: Persona[], revisores: Persona[]
+// Ajustes de la firma (2026-12-03): criticidad y vencimiento los edita la asistencia (gestiona); el
+// estado, solo el coordinador (coordina)
+export default function AccionesFila({ a, puedeEditar, gestiona, coordina, reasigna, puedeEliminar, auxiliares, revisores }: {
+  a: FilaAcciones, puedeEditar: boolean, gestiona: boolean, coordina: boolean, reasigna: "TODO" | "EQUIPO" | null, puedeEliminar: boolean, auxiliares: Persona[], revisores: Persona[]
 }) {
   const [editando, setEditando] = useState(false)
   const [eliminando, setEliminando] = useState(false)
@@ -26,12 +28,13 @@ export default function AccionesFila({ a, puedeEditar, reasigna, puedeEliminar, 
   const entregada = yaEntregada(a.estado)
 
   const guardar = (d: FormData) => {
-    const cambios: Record<string, unknown> = {
-      estado: d.get("estado"),
-      fechaVencimientoInformada: isoDesdeLocal(String(d.get("vence") ?? "")) || null
+    const cambios: Record<string, unknown> = {}
+    if (coordina && d.get("estado") !== a.estado) cambios.estado = d.get("estado")
+    if (gestiona) {
+      cambios.fechaVencimientoInformada = isoDesdeLocal(String(d.get("vence") ?? "")) || null
+      // Solo si cambió: enviarla la deja "puesta a mano" y el recálculo ya no la toca
+      if (d.get("criticidad") !== a.criticidad) cambios.criticidad = d.get("criticidad")
     }
-    // Solo si cambió: enviarla la deja "puesta a mano" y el recálculo ya no la toca
-    if (d.get("criticidad") !== a.criticidad) cambios.criticidad = d.get("criticidad")
     if (reasigna) {
       const auxiliarId = Number(d.get("auxiliarId")) || null
       if (auxiliarId !== a.auxiliarId) cambios.auxiliarId = auxiliarId
@@ -68,22 +71,28 @@ export default function AccionesFila({ a, puedeEditar, reasigna, puedeEliminar, 
 
       <Modal abierto={editando} alCerrar={() => !pendiente && setEditando(false)} titulo="Editar actuación" subtitulo={nombre}>
         <form action={guardar} className="grid gap-4 sm:grid-cols-2">
-          <div>
-            <label className="etiqueta">Criticidad</label>
-            <select name="criticidad" defaultValue={a.criticidad} className="campo">
-              {Object.entries(CRITICIDADES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-            </select>
-          </div>
-          <div>
-            <label className="etiqueta">Estado</label>
-            <select name="estado" defaultValue={a.estado} className="campo">
-              {Object.entries(ESTADOS_ACTUACION).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-            </select>
-          </div>
-          <div className="sm:col-span-2">
-            <label className="etiqueta">Vencimiento informado por la entidad</label>
-            <input type="datetime-local" name="vence" defaultValue={valorFechaHoraLocal(a.fechaVencimientoInformada)} className="campo" />
-          </div>
+          {gestiona && (
+            <div>
+              <label className="etiqueta">Criticidad</label>
+              <select name="criticidad" defaultValue={a.criticidad} className="campo">
+                {Object.entries(CRITICIDADES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+              </select>
+            </div>
+          )}
+          {coordina && (
+            <div>
+              <label className="etiqueta">Estado</label>
+              <select name="estado" defaultValue={a.estado} className="campo">
+                {Object.entries(ESTADOS_ACTUACION).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+              </select>
+            </div>
+          )}
+          {gestiona && (
+            <div className="sm:col-span-2">
+              <label className="etiqueta">Vencimiento informado por la entidad</label>
+              <input type="datetime-local" name="vence" defaultValue={valorFechaHoraLocal(a.fechaVencimientoInformada)} className="campo" />
+            </div>
+          )}
           {reasigna && (
             <div>
               <label className="etiqueta">Auxiliar</label>

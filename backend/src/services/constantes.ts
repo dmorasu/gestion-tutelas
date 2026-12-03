@@ -146,7 +146,8 @@ export const tipoEscrito = (a: { etapa: Etapa, origenImpugnacion?: string | null
 // Sentidos de las decisiones (D13: "Concede parcialmente", "Hecho superado" y los de desacato)
 export const SENTIDOS_DECISION = [
   'CONCEDE', 'CONCEDE_PARCIAL', 'NIEGA', 'IMPROCEDENTE', 'HECHO_SUPERADO', // primera instancia
-  'CONFIRMA', 'REVOCA', 'MODIFICA', // segunda instancia
+  'FAVORABLE', 'DESFAVORABLE', // primera, registrada desde la impugnación solo con su resultado
+  'CONFIRMA', 'REVOCA_NIEGA', 'REVOCA_AMPARA', 'MODIFICA', 'REVOCA', // segunda instancia (REVOCA: registros anteriores)
   'SANCIONA', 'NO_SANCIONA' // desacato
 ] as const
 

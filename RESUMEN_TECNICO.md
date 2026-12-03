@@ -240,12 +240,50 @@ pm2 delete tutelas-worker && pm2 start /home/desarrolloti/tutelas/ecosystem.conf
 
 **Respaldo:** el respaldo nocturno del servidor (02:30) incluye todas las bases, así que `gpa_legal` queda respaldada. El código de Tutelas no entra en ese respaldo; está en GitHub.
 
+## Ajustes de la firma (2026-12-03)
+
+**Correos que no salían.** Graph aceptaba cada envío (quedaba ENVIADO), pero todos rebotaban ("Undeliverable"): `CORREO_REDIRIGIR_A` tenía una tilde. Ahora:
+- `enviarCorreo` rechaza antes de enviar una dirección de prueba que no sea ASCII válida.
+- El lector del buzón reconoce los rebotes (`esRebote` en `sincronizarBuzon.ts`). Marca el correo original como ERROR con el motivo y guarda el rebote como ASOCIADO, propósito `REBOTE`.
+- En modo prueba, una plantilla sin destinatarios (`CORREOS_*` vacíos) igual sale al buzón de pruebas.
+
+**Proceso continuo en el mismo caso:**
+- `FALLOS_POR_ETAPA` (`services/fallos.ts`) define lo que se registra en cada etapa:
+  - Contestación: el fallo de primera.
+  - Impugnación: primera favorable o desfavorable; en segunda, confirma, revoca y niega, revoca y ampara o modifica. La primera no se pide de nuevo si ya está en el caso.
+  - Desacato: sanciona o no sanciona, más el sentido de la gestión (`actuaciones.sentidoGestion`, lista en el parámetro `SENTIDOS_GESTION_DESACATO`, supuesto).
+- `POST /casos/:id/continuar` abre la etapa siguiente (impugnación, cumplimiento, requerimiento previo o desacato) con el mismo radicado y la reparte al equipo de esa etapa. En pantalla es "Pasar a otra etapa", en la tarjeta de fallos.
+- Una asignación nueva (asunto con la palabra de asignación o "FALLO…") que llega en el hilo de una actuación ya tomada queda POR_REGISTRAR y no como seguimiento. Para las que ya quedaron mal está "Registrar como nueva actuación del caso" en el correo (`POST /correos/:id/por-registrar`).
+
+**Tipo de contestación (un solo campo):**
+- "Petición al despacho" y "tipo de respuesta" eran lo mismo. Queda el catálogo `TIPO_RESPUESTA`, agrupado por etapa (grupo vacío: todas las etapas).
+- `unirPeticionesATipos` (en la semilla) copia las peticiones, pasa `peticionIds[0]` a `tipoRespuestaId` y apaga las peticiones.
+- El auxiliar lo llena en la ficha, junto a los hechos, con una precisión opcional (`loQueSePide`).
+- La ficha técnica cambia el título y el sentido según la etapa: tipo de contestación, sentido de la impugnación o sentido de la gestión. Las casillas son controles de Word (`{chk_X}`/`{chkv_X}`) y la plantilla sale de `Docs/herramientas/plantillas-word.ts`.
+
+**Roles:**
+- Los datos de la actuación (notificación, término, vencimiento, criticidad, insumos, quién impugna) los edita solo el asistente o el coordinador.
+- El estado lo cambia solo el coordinador. El auxiliar no edita esos datos.
+- El registro ya no pregunta por insumos, y el juzgado es texto libre: si no existe, se crea.
+
+**Equipos:** `usuarios.equiposAdicionales` permite que una persona apoye a otros equipos sin salir del suyo (Equipos → Agregar o Mover). El reparto, los permisos del revisor y la reasignación usan `equiposDe(u)` (`services/reparto.ts`).
+
+**Alertas internas:** el parámetro `ALERTAS_INTERNAS` define las alertas internas: término próximo, término vencido y cumplimiento pendiente.
+- Van a `CORREOS_ALERTAS_INTERNAS`; si está vacío, a los coordinadores.
+- No entran en el corte del cliente ni en ANS-08.
+- En Alertas se marcan "Interna" o "Al cliente".
+
+**Corrección del auxiliar:** si el revisor devolvió el escrito y se vuelve a cargar, queda en la bitácora ("Cargó la corrección del escrito Vn", con lo que pidió el revisor) y se avisa por correo a la otra parte (`avisarNuevaCarga`, propósito `AVISO_INTERNO`).
+
+**Casos:** filtro por fechas (asignación o vencimiento, desde/hasta) y estado "Todas".
+
 ## Pendientes
 
 **Para seguir con la prueba en el servidor:**
 - **En la app:**
   - Usuarios: asistente, auxiliar con cupo y revisor, en un equipo, con la asistencia del día.
-  - Parámetros: `CORREOS_INSUMOS`, `CORREOS_ENTREGA` y `CORREOS_ALERTAS` con el buzón de pruebas, y `PREFIJO_ASUNTO`.
+  - Parámetros: `CORREOS_INSUMOS`, `CORREOS_ENTREGA`, `CORREOS_ALERTAS` y `CORREOS_ALERTAS_INTERNAS` (en modo prueba pueden quedar vacíos), y `PREFIJO_ASUNTO`.
+  - Confirmar con el abogado `SENTIDOS_GESTION_DESACATO` y revisar el catálogo de tipos de contestación por etapa.
   - Datos de la entidad y del apoderado, que los escritos de emergencia necesitan: `ENTIDAD_NOMBRE`, `ENTIDAD_NOMBRE_LEGAL`, `ENTIDAD_NIT`, `ENTIDAD_DIRECCION_NOTIFICACIONES`, `ENTIDAD_CORREO_NOTIFICACIONES` y `APODERADO_*`.
 - **El circuito con correos:** desde el buzón de pruebas, escribir a `asignacionsdmc@` con el asunto `[GPA] [ORDINARIO] [<radicado de 23 dígitos>] [TUTELA] [Vence: dd/mm/aaaa hh:mm]`. Después recorrer, en orden:
   1. el acuse en el mismo hilo

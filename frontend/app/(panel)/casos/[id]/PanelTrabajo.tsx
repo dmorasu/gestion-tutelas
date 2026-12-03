@@ -48,7 +48,8 @@ type Props = {
   // Lo que el auxiliar completa en la ficha al enviar a revisión (reunión 23-nov)
   ficha: DatosFicha
   derechos: ItemFicha[]
-  peticiones: ItemFicha[]
+  // Tipos de contestación de la etapa (Catálogos)
+  tiposRespuesta: ItemFicha[]
 }
 
 // Escrito de emergencia de la etapa (si la admite) y si ya está el modelo de la firma
@@ -80,7 +81,7 @@ const ESTADOS_ESCRITO: Record<string, string> = {
   ENTREGADO: "Entregado", DEVUELTO: "Devuelto por la entidad", APROBADO: "Aprobado"
 }
 
-export default function PanelTrabajo({ casoId, actuacion: a, matriz, documentosEntrega, documentoSugerido, archivos, puedeTrabajar, puedeRevisar, puedePedirInsumos, puedePedirDatos, puedeCerrar, puedeRadicar, motivosCierre, tipoEscrito, ficha, derechos, peticiones }: Props) {
+export default function PanelTrabajo({ casoId, actuacion: a, matriz, documentosEntrega, documentoSugerido, archivos, puedeTrabajar, puedeRevisar, puedePedirInsumos, puedePedirDatos, puedeCerrar, puedeRadicar, motivosCierre, tipoEscrito, ficha, derechos, tiposRespuesta }: Props) {
   const [pendiente, iniciar] = useTransition()
   const [abierto, setAbierto] = useState<"" | "insumos" | "datos" | "revision" | "devolverAux" | "entregar" | "respuesta" | "radicacion" | "cierre">("")
   // Texto con el que abre la solicitud de datos faltantes (el del expediente viene ya escrito)
@@ -161,7 +162,7 @@ export default function PanelTrabajo({ casoId, actuacion: a, matriz, documentosE
           </p>
         )}
         {abierto === "revision" && (
-          <FichaRevision inicial={ficha} derechos={derechos} peticiones={peticiones} pendiente={pendiente} cancelar={() => setAbierto("")}
+          <FichaRevision inicial={ficha} derechos={derechos} tiposRespuesta={tiposRespuesta} pendiente={pendiente} cancelar={() => setAbierto("")}
             enviar={f => ejecutar("revision", { ficha: f }, "Ficha técnica generada y escrito enviado al revisor")} />
         )}
         {abierto === "devolverAux" && (

@@ -12,6 +12,8 @@ const SesionSchema = z.object({
   correo: z.string(),
   roles: z.array(z.string()),
   equipoId: z.number().nullable().optional(),
+  // Todos sus equipos (puede estar en varios): el principal primero
+  equipos: z.array(z.number()).optional().default([]),
   debeCambiarContrasena: z.boolean()
 })
 export type Sesion = z.infer<typeof SesionSchema>

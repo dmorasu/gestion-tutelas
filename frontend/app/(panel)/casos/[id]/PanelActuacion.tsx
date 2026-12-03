@@ -30,25 +30,32 @@ export type ActuacionDetalle = {
   tipoRespuestaId?: number | null, datosSolicitados?: { nombre: string, recibido: boolean }[]
   origenNulidad?: boolean, fechaClasificacion?: string | null
   peticionIds?: number[], alcancePendiente?: boolean, emergencia?: Emergencia | null
+  sentidoGestion?: string | null
 }
 
 type Props = {
   casoId: number, actuacion: ActuacionDetalle, gestiona: boolean, coordina: boolean, usuarioId: number, reasigna: "TODO" | "EQUIPO" | null,
   auxiliares: Responsable[], revisores: Responsable[], archivos: ArchivoCaso[]
-  puedeTrabajar: boolean, puedeRevisar: boolean, puedePedirInsumos: boolean, puedeCerrar: boolean, motivosCierre: string[], sentidos: Record<string, string[]>, porDerechoPeticion?: boolean
+  puedeTrabajar: boolean, puedeRevisar: boolean, puedePedirInsumos: boolean, puedeCerrar: boolean, motivosCierre: string[], porDerechoPeticion?: boolean
+  // Fallos por etapa e instancia (backend: FALLOS_POR_ETAPA) y los sentidos de la gestión del desacato
+  sentidos: Record<string, Record<string, string[]>>, sentidosGestion: string[]
+  // Los fallos de las otras actuaciones del caso y las etapas abiertas, para la continuidad del proceso
+  decisionesCaso: (DecisionFila & { etapa: string })[], etapasAbiertas: string[]
   // Catálogos (reunión 18-nov): tipos de respuesta, matriz de insumos y documentos de la entrega
   tiposRespuesta: { id: number, nombre: string, activo?: boolean }[], matriz: ItemMatriz[], documentosEntrega: Record<string, string>, documentoDeEscrito: Record<string, string>
-  // Ficha técnica (reunión 23-nov): hechos y derechos del caso y peticiones de la etapa
-  caso: { resumenHechos: string | null, derechosIds: number[] }, derechos: ItemFicha[], peticiones: ItemFicha[], puedeRadicar: boolean
+  // Ficha técnica: hechos y derechos del caso
+  caso: { resumenHechos: string | null, derechosIds: number[] }, derechos: ItemFicha[], puedeRadicar: boolean
 }
 
 const FUENTE_CRITICIDAD: Record<string, string> = { ASUNTO: "la marcó la entidad", CALCULADA: "calculada", MANUAL: "puesta a mano" }
 
-export default function PanelActuacion({ casoId, actuacion: a, gestiona, coordina, usuarioId, reasigna, auxiliares, revisores, archivos, puedeTrabajar, puedeRevisar, puedePedirInsumos, puedeCerrar, motivosCierre, sentidos, porDerechoPeticion, tiposRespuesta, matriz, documentosEntrega, documentoDeEscrito, caso, derechos, peticiones, puedeRadicar }: Props) {
+export default function PanelActuacion({ casoId, actuacion: a, gestiona, coordina, usuarioId, reasigna, auxiliares, revisores, archivos, puedeTrabajar, puedeRevisar, puedePedirInsumos, puedeCerrar, motivosCierre, sentidos, sentidosGestion, decisionesCaso, etapasAbiertas, porDerechoPeticion, tiposRespuesta, matriz, documentosEntrega, documentoDeEscrito, caso, derechos, puedeRadicar }: Props) {
   const [pendiente, iniciar] = useTransition()
   const [editando, setEditando] = useState(false)
   const esResponsable = a.auxiliarId === usuarioId || a.revisorId === usuarioId
-  const puedeEditar = gestiona || esResponsable || !!reasigna
+  // Ajustes de la firma (2026-12-03): los datos de la actuación los lleva el asistente administrativo,
+  // el estado solo lo cambia el coordinador y el auxiliar no edita nada aquí (su trabajo va en la ficha)
+  const puedeEditar = gestiona || coordina || !!reasigna
 
   const ejecutar = (fn: () => Promise<{ ok: boolean, errores?: string[] }>, mensaje: string) =>
     iniciar(async () => {
@@ -59,18 +66,17 @@ export default function PanelActuacion({ casoId, actuacion: a, gestiona, coordin
     })
 
   const guardar = (datos: FormData) => {
-    const cambios: Record<string, unknown> = {
-      fechaNotificacion: isoDesdeLocal(String(datos.get("fechaNotificacion") ?? "")),
-      terminoValor: Number(datos.get("terminoValor")) || null,
-      terminoUnidad: datos.get("terminoUnidad") || null,
-      fechaVencimientoInformada: isoDesdeLocal(String(datos.get("fechaVencimientoInformada") ?? "")),
-      requiereInsumos: datos.get("requiereInsumos") === "on",
-      loQueSePide: datos.get("loQueSePide") || null,
-      tipoRespuestaId: Number(datos.get("tipoRespuestaId")) || null,
-      estado: datos.get("estado")
+    // Solo se envía lo que el rol puede cambiar: el backend rechaza el resto
+    const cambios: Record<string, unknown> = {}
+    if (gestiona) {
+      cambios.fechaNotificacion = isoDesdeLocal(String(datos.get("fechaNotificacion") ?? ""))
+      cambios.terminoValor = Number(datos.get("terminoValor")) || null
+      cambios.terminoUnidad = datos.get("terminoUnidad") || null
+      cambios.fechaVencimientoInformada = isoDesdeLocal(String(datos.get("fechaVencimientoInformada") ?? ""))
+      // Solo se envía si cambió: enviarla la deja "puesta a mano" y el recálculo ya no la toca
+      if (datos.get("criticidad") !== a.criticidad) cambios.criticidad = datos.get("criticidad")
     }
-    // Solo se envía si cambió: enviarla la deja "puesta a mano" y el recálculo ya no la toca
-    if (datos.get("criticidad") !== a.criticidad) cambios.criticidad = datos.get("criticidad")
+    if (coordina && datos.get("estado") !== a.estado) cambios.estado = datos.get("estado")
     if (reasigna) {
       const auxiliarId = Number(datos.get("auxiliarId")) || null
       if (auxiliarId !== a.auxiliarId) cambios.auxiliarId = auxiliarId
@@ -85,7 +91,6 @@ export default function PanelActuacion({ casoId, actuacion: a, gestiona, coordin
   const limite = a.fechaLimiteEntrega
   const entregada = yaEntregada(a.estado)
   const tipoRespuesta = tiposRespuesta.find(t => t.id === a.tipoRespuestaId)?.nombre ?? null
-  const peticionesElegidas = peticiones.filter(p => (a.peticionIds ?? []).includes(p.id)).map(p => p.nombre)
   const suspendido = a.datosFaltantesPendientes
     ? "El ANS está suspendido hasta que lleguen los datos faltantes de la asignación. El término judicial sigue corriendo."
     : a.requiereInsumos && !limite ? "El ANS está suspendido hasta que lleguen los insumos. El término judicial sigue corriendo." : null
@@ -120,7 +125,7 @@ export default function PanelActuacion({ casoId, actuacion: a, gestiona, coordin
               pie={limite ? (entregada ? "Ya se entregó" : tiempoRestante(limite)) : a.requiereInsumos ? "Esperando insumos" : null} />
             <Indicador icono={<Scale size={15} />} titulo="Vencimiento judicial" valor={a.fechaVencimiento ? fechaHora(a.fechaVencimiento) : "Sin fecha"}
               pie={a.fechaVencimiento ? (a.fechaVencimientoInformada ? "Informado por la entidad" : "Calculado con el término") : null} />
-            <Indicador icono={<MessageSquareText size={15} />} titulo="Tipo de respuesta" valor={tipoRespuesta ?? "Sin definir"}
+            <Indicador icono={<MessageSquareText size={15} />} titulo="Tipo de contestación" valor={tipoRespuesta ?? "Sin definir"}
               pie={a.requiereInsumos ? "Requiere insumos" : "Sin insumos"} apagado={!tipoRespuesta} />
           </div>
 
@@ -146,9 +151,8 @@ export default function PanelActuacion({ casoId, actuacion: a, gestiona, coordin
             <Dato etiqueta="Escrito" valor={tipoEscrito(a)} />
             {a.tipoPeticion && <Dato etiqueta="Tipo de petición" valor={TIPOS_PETICION[a.tipoPeticion] ?? a.tipoPeticion} />}
             {a.origenNulidad && <Dato etiqueta="Nulidad clasificada" valor={fechaHora(a.fechaClasificacion)} />}
-            {(peticionesElegidas.length > 0 || a.loQueSePide) && (
-              <Dato etiqueta="Petición al despacho" className="sm:col-span-3"
-                valor={<span className="whitespace-pre-line">{[...peticionesElegidas, a.loQueSePide].filter(Boolean).join("\n")}</span>} />
+            {a.loQueSePide && (
+              <Dato etiqueta="Precisión del tipo de contestación" className="sm:col-span-3" valor={<span className="whitespace-pre-line">{a.loQueSePide}</span>} />
             )}
             {porDerechoPeticion && a.etapa === "ACCION" && (
               <p className="text-xs text-slate-600 sm:col-span-3">Tutela por derecho de petición: la contestación pide al juez hecho superado con la respuesta de la PQRS ligada (pestaña Información).</p>
@@ -156,6 +160,7 @@ export default function PanelActuacion({ casoId, actuacion: a, gestiona, coordin
           </dl>
         ) : (
         <form action={guardar} className="grid gap-3 text-sm sm:grid-cols-3">
+          {gestiona && <>
           <div>
             <label className="etiqueta">Notificación</label>
             <input type="datetime-local" name="fechaNotificacion" defaultValue={valorFechaHoraLocal(a.fechaNotificacion)} className="campo" />
@@ -182,12 +187,15 @@ export default function PanelActuacion({ casoId, actuacion: a, gestiona, coordin
               {Object.entries(CRITICIDADES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
             </select>
           </div>
-          <div>
-            <label className="etiqueta">Estado</label>
-            <select name="estado" defaultValue={a.estado} className="campo">
-              {Object.entries(ESTADOS_ACTUACION).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-            </select>
-          </div>
+          </>}
+          {coordina && (
+            <div>
+              <label className="etiqueta">Estado</label>
+              <select name="estado" defaultValue={a.estado} className="campo">
+                {Object.entries(ESTADOS_ACTUACION).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+              </select>
+            </div>
+          )}
           {reasigna && (
             <div>
               <label className="etiqueta">Auxiliar</label>
@@ -206,20 +214,6 @@ export default function PanelActuacion({ casoId, actuacion: a, gestiona, coordin
               </select>
             </div>
           )}
-          <div>
-            <label className="etiqueta">Tipo de respuesta</label>
-            <select name="tipoRespuestaId" defaultValue={a.tipoRespuestaId ?? ""} className="campo">
-              <option value="">— Sin definir —</option>
-              {tiposRespuesta.filter(t => t.activo !== false || t.id === a.tipoRespuestaId).map(t => <option key={t.id} value={t.id}>{t.nombre}</option>)}
-            </select>
-          </div>
-          <div className="flex flex-col justify-end gap-1">
-            <label className="flex items-center gap-2"><input type="checkbox" name="requiereInsumos" defaultChecked={a.requiereInsumos} /> Requiere insumos</label>
-          </div>
-          <div className="sm:col-span-3">
-            <label className="etiqueta">Petición al despacho (precisión u otra)</label>
-            <textarea name="loQueSePide" rows={2} defaultValue={a.loQueSePide ?? ""} className="campo" />
-          </div>
           <div className="sm:col-span-3 flex gap-2 justify-end">
             <button type="button" className="boton-secundario" onClick={() => setEditando(false)}>Cancelar</button>
             <button disabled={pendiente} className="boton-primario">Guardar</button>
@@ -243,12 +237,15 @@ export default function PanelActuacion({ casoId, actuacion: a, gestiona, coordin
         puedeRadicar={puedeRadicar}
         motivosCierre={motivosCierre}
         tipoEscrito={tipoEscrito(a)}
-        ficha={{ resumenHechos: caso.resumenHechos, derechosIds: caso.derechosIds, peticionIds: a.peticionIds ?? [], loQueSePide: a.loQueSePide }}
+        ficha={{ resumenHechos: caso.resumenHechos, derechosIds: caso.derechosIds, tipoRespuestaId: a.tipoRespuestaId ?? null, loQueSePide: a.loQueSePide }}
         derechos={derechos}
-        peticiones={peticiones}
+        tiposRespuesta={tiposRespuesta}
       />
       {["ACCION", "IMPUGNACION", "DESACATO"].includes(a.etapa) && (
-        <Fallos casoId={casoId} actuacionId={a.id} decisiones={a.decisiones ?? []} sentidos={sentidos} puedeRegistrar={puedeTrabajar} coordina={coordina} />
+        <Fallos casoId={casoId} actuacionId={a.id} etapa={a.etapa} decisiones={a.decisiones ?? []} delCaso={decisionesCaso}
+          sentidos={sentidos[a.etapa] ?? {}} sentidoGestion={a.sentidoGestion ?? null} sentidosGestion={sentidosGestion}
+          origenImpugnacion={a.origenImpugnacion} etapasAbiertas={etapasAbiertas}
+          puedeRegistrar={puedeTrabajar} puedeContinuar={puedeTrabajar} coordina={coordina} />
       )}
     </div>
   )

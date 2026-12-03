@@ -88,14 +88,18 @@ export const PROPOSITOS: Record<string, string> = {
   ALERTA: "Alerta al cliente",
   ALERTAS_CORTE: "Alertas del corte",
   LIBRE: "Correo escrito desde el caso",
-  ASIGNACION_PAQUETE: "Asignación en paquete (Excel)"
+  ASIGNACION_PAQUETE: "Asignación en paquete (Excel)",
+  AVISO_INTERNO: "Aviso interno",
+  REBOTE: "Rebote (no se entregó)"
 }
 
 // Fallos (D13)
 export const INSTANCIAS: Record<string, string> = { PRIMERA: "Primera instancia", SEGUNDA: "Segunda instancia", DESACATO: "Incidente de desacato" }
 export const SENTIDOS: Record<string, string> = {
   CONCEDE: "Concede", CONCEDE_PARCIAL: "Concede parcialmente", NIEGA: "Niega", IMPROCEDENTE: "Improcedente", HECHO_SUPERADO: "Hecho superado",
-  CONFIRMA: "Confirma", REVOCA: "Revoca", MODIFICA: "Modifica", SANCIONA: "Sanciona", NO_SANCIONA: "No sanciona"
+  FAVORABLE: "Favorable", DESFAVORABLE: "Desfavorable",
+  CONFIRMA: "Confirma", REVOCA: "Revoca", REVOCA_NIEGA: "Revoca y niega", REVOCA_AMPARA: "Revoca y ampara", MODIFICA: "Modifica",
+  SANCIONA: "Sanciona", NO_SANCIONA: "No sanciona"
 }
 
 // PQRS (D23)

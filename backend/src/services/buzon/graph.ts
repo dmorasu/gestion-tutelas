@@ -96,6 +96,11 @@ export const enviarCorreo = async (buzon: Buzon, datos: {
   const base = rutaBuzon(buzon)
   const destinatarios = (lista: string[] = []) => lista.map(address => ({ emailAddress: { address } }))
   const prueba = destinoDePrueba()
+  // Exchange acepta el envío y después lo rebota si la dirección no existe: una tilde en la variable
+  // (tecnologías@…) dejó sin salir todo el circuito de prueba. Mejor el error aquí, a la vista
+  if (prueba && !/^[\x21-\x7e]+@[a-z0-9.-]+\.[a-z]{2,}$/i.test(prueba)) {
+    throw new Error(`CORREO_REDIRIGIR_A (${prueba}) no es una dirección válida: sin tildes ni espacios`)
+  }
   const mensaje = {
     subject: datos.asunto,
     body: { contentType: 'HTML', content: prueba ? avisoPrueba(datos.para, datos.cc) + datos.html : datos.html },

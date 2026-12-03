@@ -14,7 +14,7 @@ type Fila = {
   auxiliar: { nombre: string } | null, revisor: { nombre: string } | null, equipo: { nombre: string } | null
 }
 type Equipo = { id: number, nombre: string }
-type Usuario = { id: number, nombre: string, activo: boolean, equipoId: number | null, roles: { codigo: string }[] }
+type Usuario = { id: number, nombre: string, activo: boolean, equipoId: number | null, equiposAdicionales?: number[], roles: { codigo: string }[] }
 
 export default async function CasosPage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
   const sesion = await obtenerSesion()
@@ -26,15 +26,18 @@ export default async function CasosPage({ searchParams }: { searchParams: Promis
     obtener<Usuario[]>("/catalogos/usuarios")
   ])
   const coordina = tieneRol(sesion.roles, ["COORDINADOR"])
-  const delRol = (codigo: string) => usuarios.filter(u => u.activo && u.roles.some(r => r.codigo === codigo)).map(u => ({ id: u.id, nombre: u.nombre, equipoId: u.equipoId }))
+  // Todos los equipos de cada persona (puede estar en varios)
+  const delRol = (codigo: string) => usuarios.filter(u => u.activo && u.roles.some(r => r.codigo === codigo))
+    .map(u => ({ id: u.id, nombre: u.nombre, equipoId: u.equipoId, equipos: [u.equipoId, ...(u.equiposAdicionales ?? [])].filter((e): e is number => !!e) }))
   const auxiliares = delRol("AUXILIAR")
   const revisores = delRol("REVISOR")
-  // Mismas reglas del backend: asistencia y coordinación todo; el auxiliar o el revisor, lo suyo
-  const puedeEditar = (a: Fila) => tieneRol(sesion.roles, ["ASISTENTE", "COORDINADOR"]) || a.auxiliarId === sesion.id || a.revisorId === sesion.id
+  // Mismas reglas del backend (ajustes de la firma, 2026-12-03): los datos los edita la asistencia y la
+  // coordinación; el revisor solo reasigna en su equipo; el auxiliar no edita la actuación desde aquí
+  const puedeEditar = (a: Fila) => tieneRol(sesion.roles, ["ASISTENTE", "COORDINADOR"]) || !!reasigna(a)
   const veTodo = tieneRol(sesion.roles, ["ASISTENTE", "COORDINADOR"])
   const esRevisor = tieneRol(sesion.roles, ["REVISOR"])
   // Reasignar (como services/permisosActuacion): el coordinador, todo; el revisor, entre los auxiliares de su equipo
-  const reasigna = (a: Fila) => coordina ? "TODO" as const : esRevisor && !!sesion.equipoId && a.equipoId === sesion.equipoId ? "EQUIPO" as const : null
+  const reasigna = (a: Fila) => coordina ? "TODO" as const : esRevisor && !!a.equipoId && sesion.equipos.includes(a.equipoId) ? "EQUIPO" as const : null
   // El asistente elimina lo registrado por error mientras nadie lo haya asumido; el coordinador, lo no entregado
   const puedeEliminar = (a: Fila) => coordina || (tieneRol(sesion.roles, ["ASISTENTE"]) && a.estado === "POR_ASUMIR")
   const paginas = Math.ceil(total / 50)
@@ -92,8 +95,25 @@ export default async function CasosPage({ searchParams }: { searchParams: Promis
           <label className="etiqueta">Estado</label>
           <select name="estado" defaultValue={filtros.estado ?? ""} className="campo">
             <option value="">Abiertas</option>
+            <option value="TODAS">Todas, con las cerradas</option>
             {Object.entries(ESTADOS_ACTUACION).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
           </select>
+        </div>
+        {/* Ajustes de la firma (2026-12-03): filtro por fechas */}
+        <div>
+          <label className="etiqueta">Fecha de</label>
+          <select name="fecha" defaultValue={filtros.fecha ?? ""} className="campo">
+            <option value="">Asignación</option>
+            <option value="VENCIMIENTO">Vencimiento</option>
+          </select>
+        </div>
+        <div>
+          <label className="etiqueta">Desde</label>
+          <input type="date" name="desde" defaultValue={filtros.desde ?? ""} className="campo" />
+        </div>
+        <div>
+          <label className="etiqueta">Hasta</label>
+          <input type="date" name="hasta" defaultValue={filtros.hasta ?? ""} className="campo" />
         </div>
         {!veTodo && (
           <label className="flex items-center gap-2 text-sm pb-2"><input type="checkbox" name="todos" value="1" defaultChecked={!!filtros.todos} /> Ver todas</label>
@@ -134,7 +154,7 @@ export default async function CasosPage({ searchParams }: { searchParams: Promis
                   <p className="text-[11px] text-slate-400">{a.revisor?.nombre ?? "Sin revisor"}{a.equipo && ` · ${a.equipo.nombre}`}</p>
                 </td>
                 <td className="sticky right-0 bg-white py-2 group-hover:bg-slate-50">
-                  <AccionesFila a={a} puedeEditar={puedeEditar(a)} reasigna={reasigna(a)} puedeEliminar={puedeEliminar(a)} auxiliares={reasigna(a) === "EQUIPO" ? auxiliares.filter(u => u.equipoId === sesion.equipoId) : auxiliares} revisores={revisores} />
+                  <AccionesFila a={a} puedeEditar={puedeEditar(a)} gestiona={veTodo} coordina={coordina} reasigna={reasigna(a)} puedeEliminar={puedeEliminar(a)} auxiliares={reasigna(a) === "EQUIPO" ? auxiliares.filter(u => !!a.equipoId && u.equipos.includes(a.equipoId)) : auxiliares} revisores={revisores} />
                 </td>
               </tr>
             ))}
